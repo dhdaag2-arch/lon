@@ -1,0 +1,3344 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#071019">
+<title>МАЯК-7: Последний сигнал</title>
+<style>
+  * {
+    box-sizing: border-box; margin: 0; padding: 0;
+    user-select: none; -webkit-user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  html, body {
+    width: 100%; height: 100%; height: 100dvh; overflow: hidden;
+    background: #071019; color: #e8f1f5;
+    font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+    touch-action: none; overscroll-behavior: none;
+    position: fixed; inset: 0;
+  }
+  canvas#gl {
+    display: block; width: 100%; height: 100%;
+    cursor: crosshair; touch-action: none;
+  }
+
+  /* Виньетка и вспышки урона/сканера */
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 5;
+    background: radial-gradient(circle at center, transparent 52%, rgba(4, 10, 18, 0.72) 100%);
+  }
+  #damage-flash {
+    position: fixed; inset: 0; pointer-events: none; z-index: 6;
+    background: radial-gradient(circle at center, transparent 42%, rgba(255, 68, 56, 0.55) 100%);
+    opacity: 0; transition: opacity 0.15s;
+  }
+  #scan-flash {
+    position: fixed; inset: 0; pointer-events: none; z-index: 6;
+    background: radial-gradient(circle at center, rgba(56, 232, 216, 0.18), transparent 65%);
+    opacity: 0; transition: opacity 0.25s;
+  }
+
+  /* Прицел */
+  #reticle {
+    position: fixed; left: 50%; top: 50%; width: 7px; height: 7px;
+    transform: translate(-50%, -50%); border-radius: 50%;
+    border: 1.5px solid rgba(200, 240, 250, 0.85);
+    box-shadow: 0 0 8px rgba(56, 232, 216, 0.5);
+    pointer-events: none; z-index: 10; display: none;
+    transition: transform 0.15s, border-color 0.15s;
+  }
+  #reticle.active {
+    transform: translate(-50%, -50%) scale(1.75);
+    border-color: #38e8d8;
+  }
+
+  /* Верхний компас и задача */
+  #top-hud {
+    position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%;
+    transform: translateX(-50%);
+    z-index: 12; display: none; flex-direction: column; align-items: center; gap: 6px;
+    pointer-events: none; width: min(560px, 92vw);
+  }
+  #compass {
+    position: relative; width: 100%; height: 28px;
+    background: rgba(8, 18, 28, 0.65);
+    border: 1px solid rgba(110, 190, 215, 0.28);
+    border-radius: 14px; overflow: hidden;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  .cmp-mark {
+    position: absolute; top: 50%; transform: translate(-50%, -50%);
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 11px; font-weight: 700;
+    color: rgba(190, 220, 235, 0.65); white-space: nowrap;
+  }
+  .cmp-mark.relay-off { color: #ffad42; text-shadow: 0 0 6px rgba(255,173,66,0.7); font-size: 12px; }
+  .cmp-mark.relay-on  { color: #38e8d8; text-shadow: 0 0 6px rgba(56,232,216,0.6); font-size: 12px; }
+  .cmp-mark.beacon    { color: #fff4b8; text-shadow: 0 0 8px rgba(255,220,110,0.85); font-size: 14px; }
+  .cmp-mark.echo      { color: #a78bfa; text-shadow: 0 0 7px rgba(167,139,250,0.8); font-size: 12px; }
+  #compass-center {
+    position: absolute; left: 50%; top: 0; bottom: 0; width: 1px;
+    background: rgba(255,255,255,0.4);
+  }
+  #objective-pill {
+    padding: 4px 12px; border-radius: 12px;
+    background: rgba(8, 18, 28, 0.68);
+    border: 1px solid rgba(56, 232, 216, 0.28);
+    font-size: 12px; letter-spacing: 0.3px; color: #d8f4f2;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    text-align: center; max-width: 100%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #objective-pill b { color: #38e8d8; }
+
+  /* Индикаторы (миникарта + шкалы) */
+  #bottom-left {
+    position: fixed;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    left: calc(18px + env(safe-area-inset-left));
+    z-index: 12; display: none; flex-direction: column; gap: 10px; pointer-events: none;
+  }
+  #minimap {
+    width: 118px; height: 118px; border-radius: 50%;
+    border: 1px solid rgba(90, 195, 215, 0.38);
+    background: rgba(6, 15, 24, 0.68);
+    box-shadow: 0 4px 20px rgba(0,0,0,0.45);
+    flex-shrink: 0;
+  }
+  .stat-bar-wrap {
+    width: 168px; background: rgba(6, 15, 24, 0.72);
+    border: 1px solid rgba(110, 190, 215, 0.25);
+    border-radius: 8px; padding: 6px 9px;
+    backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+  }
+  .stat-row {
+    display: flex; justify-content: space-between; font-size: 10px;
+    font-family: 'Consolas', ui-monospace, monospace; color: #9fc4d4; margin-bottom: 3px;
+  }
+  .bar-bg { height: 5px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden; margin-bottom: 5px; }
+  .bar-bg:last-child { margin-bottom: 0; }
+  .bar-fill { height: 100%; border-radius: 3px; transition: width 0.12s; }
+  #bar-hp { background: linear-gradient(90deg, #ff6b57, #38e8d8); width: 100%; }
+  #bar-scan { background: linear-gradient(90deg, #3b82f6, #5ef2e4); width: 100%; }
+
+  /* Клавиатурные подсказки (десктоп) */
+  #bottom-right {
+    position: fixed;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    right: calc(18px + env(safe-area-inset-right));
+    z-index: 12; display: none; flex-direction: column; align-items: flex-end; gap: 6px;
+    pointer-events: none; font-family: 'Consolas', ui-monospace, monospace; font-size: 11px;
+    color: rgba(190, 224, 236, 0.78);
+  }
+  .key-chip {
+    background: rgba(8, 18, 28, 0.62); border: 1px solid rgba(110, 190, 215, 0.24);
+    border-radius: 6px; padding: 3px 8px; backdrop-filter: blur(4px);
+  }
+  .key-chip kbd { color: #38e8d8; font-weight: 700; margin-right: 4px; }
+
+  /* Подсказка взаимодействия (кликабельная и тапабельная) */
+  #prompt {
+    position: fixed; bottom: 21%; left: 50%; transform: translateX(-50%);
+    z-index: 18; display: none; pointer-events: auto; cursor: pointer;
+    padding: 10px 18px; border-radius: 12px;
+    background: rgba(7, 19, 30, 0.88);
+    border: 1px solid rgba(56, 232, 216, 0.62);
+    box-shadow: 0 0 18px rgba(56, 232, 216, 0.28);
+    font-size: 14px; color: #f0fbff; letter-spacing: 0.3px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    max-width: 86vw; text-align: center;
+  }
+  #prompt:active { transform: translateX(-50%) scale(0.96); background: rgba(56, 232, 216, 0.24); }
+  #prompt kbd {
+    display: inline-block; padding: 1px 7px; margin-right: 7px;
+    border-radius: 5px; background: #38e8d8; color: #05161e; font-weight: 800;
+    font-family: 'Consolas', ui-monospace, monospace;
+  }
+
+  /* Радиосубтитры */
+  #radio-box {
+    position: fixed; top: calc(80px + env(safe-area-inset-top)); left: 50%;
+    transform: translateX(-50%);
+    width: min(620px, 90vw); z-index: 15; display: none; pointer-events: none;
+    padding: 12px 16px; border-radius: 12px;
+    background: rgba(6, 16, 26, 0.84);
+    border-left: 3px solid #38e8d8;
+    border-top: 1px solid rgba(90, 195, 215, 0.22);
+    border-right: 1px solid rgba(90, 195, 215, 0.22);
+    border-bottom: 1px solid rgba(90, 195, 215, 0.22);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+  }
+  #radio-box.warn { border-left-color: #ffad42; }
+  #radio-header {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 11px; letter-spacing: 0.9px;
+    color: #38e8d8; text-transform: uppercase;
+  }
+  #radio-box.warn #radio-header { color: #ffad42; }
+  .wave-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+    animation: pulse 0.9s infinite alternate;
+  }
+  @keyframes pulse { from { opacity: 0.35; } to { opacity: 1; } }
+  #radio-text { font-size: 14px; line-height: 1.48; color: #e8f4f8; }
+    /* Сенсорное управление (скрыто на десктопе до touchstart) */
+  #touch-top-actions, #joy-zone, #touch-actions {
+    display: none;
+  }
+
+  body.touch-mode.hud-on #touch-top-actions { display: grid; }
+  body.touch-mode.hud-on #joy-zone { display: block; }
+  body.touch-mode.hud-on #touch-actions { display: block; }
+  body.touch-mode #bottom-right { display: none !important; }
+  body.touch-mode .desktop-only { display: none !important; }
+
+  /* Верхние иконки на телефоне */
+  #touch-top-actions {
+    position: fixed;
+    top: calc(10px + env(safe-area-inset-top));
+    right: calc(10px + env(safe-area-inset-right));
+    z-index: 20; gap: 6px;
+    grid-auto-flow: column;
+  }
+  .tb-icon {
+    position: relative; width: 40px; height: 40px; border-radius: 11px;
+    border: 1px solid rgba(110, 195, 218, 0.32);
+    background: rgba(7, 18, 28, 0.72);
+    color: #d9f3f8; font-size: 17px; line-height: 1;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    touch-action: manipulation;
+  }
+  .tb-icon:active { transform: scale(0.92); background: rgba(56, 232, 216, 0.28); border-color: #38e8d8; }
+  .tb-icon.off { opacity: 0.48; border-color: rgba(140, 175, 190, 0.25); }
+  .tb-icon.on  { border-color: #38e8d8; color: #38e8d8; box-shadow: 0 0 10px rgba(56,232,216,0.22); }
+  .tb-badge {
+    position: absolute; top: -4px; right: -4px;
+    min-width: 16px; height: 16px; padding: 0 4px;
+    border-radius: 8px; background: #a78bfa; color: #120826;
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 10px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* Виртуальный джойстик */
+  #joy-zone {
+    position: fixed;
+    left: calc(16px + env(safe-area-inset-left));
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    width: 126px; height: 126px; z-index: 20;
+    touch-action: none;
+  }
+  #joy-base {
+    width: 100%; height: 100%; border-radius: 50%;
+    background: radial-gradient(circle, rgba(16, 38, 52, 0.28) 0%, rgba(8, 20, 30, 0.52) 100%);
+    border: 1.5px solid rgba(95, 200, 218, 0.36);
+    box-shadow: inset 0 0 22px rgba(56, 232, 216, 0.08);
+    position: relative; transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  #joy-base::after {
+    content: ''; position: absolute; inset: 14%; border-radius: 50%;
+    border: 1px dashed rgba(95, 200, 218, 0.18); pointer-events: none;
+  }
+  #joy-zone.sprint #joy-base {
+    border-color: rgba(56, 232, 216, 0.85);
+    box-shadow: 0 0 18px rgba(56, 232, 216, 0.28), inset 0 0 20px rgba(56, 232, 216, 0.16);
+  }
+  #joy-knob {
+    position: absolute; left: 50%; top: 50%;
+    width: 52px; height: 52px; border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle at 35% 32%, rgba(120, 240, 235, 0.65), rgba(30, 120, 130, 0.55));
+    border: 1.5px solid rgba(190, 250, 248, 0.72);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+  #joy-sprint-lbl {
+    position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 9.5px; letter-spacing: 1px;
+    color: rgba(160, 230, 235, 0.6); white-space: nowrap; pointer-events: none;
+  }
+  #joy-zone.sprint #joy-sprint-lbl { color: #38e8d8; font-weight: 700; }
+
+  /* Правый кластер кнопок действий */
+  #touch-actions {
+    position: fixed;
+    right: calc(16px + env(safe-area-inset-right));
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    width: 146px; height: 140px; z-index: 20;
+    pointer-events: none;
+  }
+  .tb-act {
+    position: absolute; pointer-events: auto;
+    border-radius: 50%;
+    border: 1.5px solid rgba(95, 200, 218, 0.44);
+    background: rgba(8, 22, 34, 0.68);
+    color: #e9fbff; font-family: 'Consolas', ui-monospace, monospace;
+    font-weight: 700; font-size: 11px; letter-spacing: 0.4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    touch-action: none; transition: transform 0.08s, border-color 0.15s, background 0.15s;
+  }
+  .tb-act:active { transform: scale(0.92); background: rgba(56, 232, 216, 0.34); }
+  #tb-scan {
+    right: 0; bottom: 0; width: 68px; height: 68px;
+    border-color: rgba(56, 232, 216, 0.72);
+    background: radial-gradient(circle, rgba(56,232,216,0.22), rgba(8,24,36,0.75));
+  }
+  #tb-scan.cd { opacity: 0.52; border-color: rgba(95,155,175,0.4); }
+  #tb-jump {
+    right: 78px; bottom: 6px; width: 56px; height: 56px; font-size: 10.5px;
+  }
+  #tb-interact {
+    right: 12px; bottom: 78px; width: 58px; height: 58px;
+    opacity: 0.36; border-color: rgba(130, 195, 215, 0.35);
+  }
+  #tb-interact.ready {
+    opacity: 1; border-color: #38e8d8;
+    background: radial-gradient(circle, rgba(56,232,216,0.42), rgba(10,36,48,0.86));
+    box-shadow: 0 0 22px rgba(56,232,216,0.52);
+    animation: btnPulse 1.1s infinite alternate;
+  }
+  @keyframes btnPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+  .tb-act small { font-size: 16px; line-height: 1; }
+
+  /* Адаптивная раскладка для touch-режима (портрет и ландшафт) */
+  body.touch-mode #top-hud {
+    top: calc(8px + env(safe-area-inset-top));
+    width: min(350px, 44vw);
+  }
+  body.touch-mode #compass { height: 24px; }
+  body.touch-mode #objective-pill { font-size: 11px; padding: 3px 10px; }
+  body.touch-mode #bottom-left {
+    top: calc(10px + env(safe-area-inset-top));
+    left: calc(10px + env(safe-area-inset-left));
+    bottom: auto; flex-direction: row; align-items: center; gap: 8px;
+  }
+  body.touch-mode #minimap { width: 64px; height: 64px; }
+  body.touch-mode .stat-bar-wrap { width: 112px; padding: 5px 7px; }
+  body.touch-mode .stat-row { font-size: 8.5px; }
+  body.touch-mode #radio-box {
+    top: calc(70px + env(safe-area-inset-top));
+    width: min(460px, 56vw);
+    padding: 8px 12px;
+  }
+  body.touch-mode #radio-text { font-size: 12.5px; line-height: 1.4; }
+  body.touch-mode #prompt {
+    bottom: calc(26px + env(safe-area-inset-bottom));
+    font-size: 12.5px; padding: 8px 14px;
+    max-width: calc(100vw - 340px);
+  }
+
+  /* Вертикальный экран телефона */
+  @media (orientation: portrait) {
+    body.touch-mode #top-hud {
+      left: calc(10px + env(safe-area-inset-left));
+      right: calc(10px + env(safe-area-inset-right));
+      width: auto; transform: none;
+    }
+    body.touch-mode #bottom-left {
+      top: calc(64px + env(safe-area-inset-top));
+      gap: 6px;
+    }
+    body.touch-mode #minimap { width: 58px; height: 58px; }
+    body.touch-mode .stat-bar-wrap { width: 108px; }
+    body.touch-mode #touch-top-actions {
+      top: calc(64px + env(safe-area-inset-top));
+      grid-auto-flow: row;
+      grid-template-columns: repeat(2, 38px);
+      gap: 5px;
+    }
+    body.touch-mode .tb-icon { width: 38px; height: 38px; font-size: 16px; }
+    body.touch-mode #radio-box {
+      top: calc(154px + env(safe-area-inset-top));
+      width: min(420px, 92vw);
+    }
+    body.touch-mode #prompt {
+      bottom: calc(168px + env(safe-area-inset-bottom));
+      max-width: 88vw;
+    }
+  }
+  @media (max-width: 390px) {
+    body.touch-mode #joy-zone { width: 112px; height: 112px; left: calc(12px + env(safe-area-inset-left)); }
+    body.touch-mode #joy-knob { width: 46px; height: 46px; }
+    body.touch-mode #touch-actions { right: calc(12px + env(safe-area-inset-right)); transform: scale(0.92); transform-origin: bottom right; }
+    body.touch-mode .stat-bar-wrap { width: 96px; }
+  }
+  /* Короткий ландшафтный экран */
+  @media (orientation: landscape) and (max-height: 440px) {
+    body.touch-mode #joy-zone { width: 110px; height: 110px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+    body.touch-mode #joy-knob { width: 46px; height: 46px; }
+    body.touch-mode #touch-actions { bottom: calc(12px + env(safe-area-inset-bottom)); transform: scale(0.9); transform-origin: bottom right; }
+    body.touch-mode #radio-box { top: calc(64px + env(safe-area-inset-top)); }
+    body.touch-mode #radio-text { font-size: 12px; }
+    .panel { padding: 18px 20px; }
+  }
+
+  /* Модальные экраны */
+  .overlay {
+    position: fixed; inset: 0; z-index: 30;
+    display: none; align-items: center; justify-content: center;
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+             calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  }
+  .overlay.open { display: flex; }
+  #title-screen {
+    background: linear-gradient(180deg, rgba(4,10,18,0.28) 0%, rgba(4,10,18,0.72) 100%);
+    flex-direction: column; text-align: center;
+  }
+  .title-tag {
+    font-family: 'Consolas', ui-monospace, monospace; font-size: clamp(10px, 2.5vw, 12px);
+    letter-spacing: 3px; color: #38e8d8; margin-bottom: 10px; opacity: 0.92;
+  }
+  h1.game-title {
+    font-size: clamp(38px, 9vw, 68px); font-weight: 800; letter-spacing: 6px;
+    color: #f3fbff; text-shadow: 0 0 32px rgba(56, 232, 216, 0.35);
+    margin-bottom: 8px;
+  }
+  .title-sub {
+    max-width: 540px; font-size: clamp(13.5px, 3vw, 15px); line-height: 1.55;
+    color: rgba(215, 236, 245, 0.88); margin-bottom: 24px;
+  }
+  .btn {
+    padding: 14px 30px; min-height: 46px; border-radius: 10px; border: 1px solid #38e8d8;
+    background: rgba(56, 232, 216, 0.18); color: #ecffff;
+    font-size: 13.5px; font-weight: 700; letter-spacing: 1.4px;
+    text-transform: uppercase; cursor: pointer;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    transition: all 0.2s; touch-action: manipulation;
+  }
+  .btn:hover {
+    background: #38e8d8; color: #05161f;
+    box-shadow: 0 0 26px rgba(56, 232, 216, 0.45);
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn.amber { border-color: #ffad42; background: rgba(255,173,66,0.16); color: #fff2dc; }
+  .btn.amber:hover { background: #ffad42; color: #1b1003; }
+  .btn.purple { border-color: #a78bfa; background: rgba(167,139,250,0.18); color: #f5f0ff; }
+  .btn.purple:hover { background: #a78bfa; color: #14082b; }
+  .btn:disabled { opacity: 0.38; cursor: not-allowed; box-shadow: none !important; }
+  .btn-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 16px; }
+
+  .controls-strip {
+    margin-top: 22px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+    max-width: 520px;
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 11px; color: rgba(200, 228, 238, 0.78);
+  }
+  .controls-strip span {
+    background: rgba(6, 16, 26, 0.65); border: 1px solid rgba(110, 190, 215, 0.22);
+    padding: 4px 9px; border-radius: 6px;
+  }
+  .touch-hint { display: none; }
+  body.touch-mode .touch-hint { display: flex; }
+
+  .panel {
+    width: min(680px, 96vw); max-height: 86dvh; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+    background: rgba(7, 17, 27, 0.94);
+    border: 1px solid rgba(90, 200, 218, 0.38);
+    border-radius: 16px; padding: 22px 22px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .panel h2 {
+    font-size: clamp(18px, 4.5vw, 22px); letter-spacing: 1.8px; color: #38e8d8; margin-bottom: 6px;
+    text-transform: uppercase;
+  }
+  .panel .meta {
+    font-family: 'Consolas', ui-monospace, monospace; font-size: 11px; color: #ffad42;
+    margin-bottom: 12px; letter-spacing: 0.5px;
+  }
+  .panel p {
+    font-size: clamp(14px, 3.4vw, 15px); line-height: 1.6; color: #e2f0f5; margin-bottom: 12px;
+  }
+  .log-card {
+    background: rgba(16, 32, 46, 0.72);
+    border-left: 3px solid #38e8d8;
+    border-radius: 8px; padding: 12px 14px; margin-bottom: 10px;
+  }
+  .log-card.echo { border-left-color: #a78bfa; }
+  .log-card h4 {
+    font-size: 12px; color: #8de9e0; margin-bottom: 4px; letter-spacing: 0.4px;
+    font-family: 'Consolas', ui-monospace, monospace;
+  }
+  .log-card.echo h4 { color: #c4b5fd; }
+  .log-card p { font-size: 13.5px; line-height: 1.5; margin: 0; color: #d6e7ee; }
+
+  .choice-card {
+    background: rgba(14, 28, 42, 0.8);
+    border: 1px solid rgba(110, 190, 215, 0.28);
+    border-radius: 10px; padding: 14px 15px; margin-top: 10px;
+    cursor: pointer; transition: all 0.2s; text-align: left; width: 100%; color: inherit;
+    touch-action: manipulation;
+  }
+  .choice-card:active:not(:disabled) { transform: scale(0.98); background: rgba(56, 232, 216, 0.16); }
+  .choice-card:hover:not(:disabled) { border-color: #38e8d8; background: rgba(56, 232, 216, 0.12); }
+  .choice-card.amber:hover:not(:disabled) { border-color: #ffad42; background: rgba(255, 173, 66, 0.12); }
+  .choice-card.purple:hover:not(:disabled) { border-color: #a78bfa; background: rgba(167, 139, 250, 0.15); }
+  .choice-card:disabled { opacity: 0.4; cursor: not-allowed; }
+  .choice-card strong { display: block; font-size: 14px; margin-bottom: 4px; color: #f1fbff; }
+  .choice-card span { font-size: 12.5px; color: #b7d3e0; line-height: 1.45; display: block; }
+
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 8px; margin: 16px 0;
+  }
+  .stat-tile {
+    background: rgba(15, 30, 44, 0.78); border: 1px solid rgba(90, 195, 215, 0.22);
+    border-radius: 10px; padding: 10px 6px; text-align: center;
+  }
+  .stat-tile .val { font-size: clamp(18px, 4.5vw, 22px); font-weight: 800; color: #38e8d8; font-family: 'Consolas', ui-monospace, monospace; }
+  .stat-tile .lbl { font-size: 10.5px; color: #9abccf; margin-top: 3px; }
+</style>
+</head>
+<body>
+
+<canvas id="gl"></canvas>
+<div id="vignette"></div>
+<div id="damage-flash"></div>
+<div id="scan-flash"></div>
+<div id="reticle"></div>
+
+<!-- Верхний HUD -->
+<div id="top-hud">
+  <div id="compass"><div id="compass-center"></div></div>
+  <div id="objective-pill">Задача: <b id="obj-text">Осмотрите капсулу</b></div>
+</div>
+
+<!-- Миникарта и шкалы -->
+<div id="bottom-left">
+  <canvas id="minimap" width="236" height="236"></canvas>
+  <div class="stat-bar-wrap">
+    <div class="stat-row"><span>ОБОЛОЧКА</span><span id="val-hp">100%</span></div>
+    <div class="bar-bg"><div class="bar-fill" id="bar-hp"></div></div>
+    <div class="stat-row"><span>СКАНЕР</span><span id="val-scan">ГОТОВ</span></div>
+    <div class="bar-bg"><div class="bar-fill" id="bar-scan"></div></div>
+  </div>
+</div>
+
+<!-- Подсказки клавиш (только десктоп) -->
+<div id="bottom-right">
+  <div class="key-chip"><kbd>ЛКМ/F</kbd>Сканер-импульс</div>
+  <div class="key-chip"><kbd>E</kbd>Действие · <kbd>L</kbd>Фонарь</div>
+  <div class="key-chip"><kbd>J</kbd>Журнал (<span id="log-count">0</span>/8)</div>
+  <div class="key-chip"><kbd>M</kbd>Звук · <kbd>P</kbd>Пауза</div>
+</div>
+
+<!-- Верхние иконки для телефона -->
+<div id="touch-top-actions">
+  <button class="tb-icon" id="tb-journal" aria-label="Журнал">📋<span class="tb-badge" id="touch-log-count">0</span></button>
+  <button class="tb-icon on" id="tb-flash" aria-label="Фонарь">🔦</button>
+  <button class="tb-icon on" id="tb-mute" aria-label="Звук">🔊</button>
+  <button class="tb-icon" id="tb-fs" aria-label="Полный экран" style="display:none;">⛶</button>
+  <button class="tb-icon" id="tb-pause" aria-label="Пауза">⏸</button>
+</div>
+
+<!-- Виртуальный джойстик (левый палец) -->
+<div id="joy-zone">
+  <div id="joy-sprint-lbl">ШАГ / БЕГ</div>
+  <div id="joy-base"><div id="joy-knob"></div></div>
+</div>
+
+<!-- Кнопки действий (правый палец) -->
+<div id="touch-actions">
+  <button class="tb-act" id="tb-interact" aria-label="Действие"><small>✋</small><span id="tb-int-lbl">ДЕЙСТВ.</span></button>
+  <button class="tb-act" id="tb-jump" aria-label="Прыжок"><small>↑</small>ПРЫЖ</button>
+  <button class="tb-act" id="tb-scan" aria-label="Сканер"><small>◎</small><span id="tb-scan-lbl">СКАН</span></button>
+</div>
+
+<!-- Подсказка взаимодействия (тап работает!) -->
+<div id="prompt"></div>
+
+<!-- Радиосообщение -->
+<div id="radio-box">
+  <div id="radio-header"><span class="wave-dot"></span><span id="radio-speaker">КАНАЛ СВЯЗИ</span></div>
+  <div id="radio-text"></div>
+</div>
+
+<!-- Титульный экран -->
+<div class="overlay open" id="title-screen">
+  <div class="title-tag">СПУТНИК КЕРН-4 // ЭКСПЕДИЦИЯ «ВОРОН-2»</div>
+  <h1 class="game-title">МАЯК-7</h1>
+  <p class="title-sub">Последний сигнал пришёл спустя три недели молчания. Поднимите четыре обесточенных узла, соберите записи экипажа и решите, что именно уйдёт на орбиту.</p>
+  <button class="btn" id="btn-start">Начать экспедицию</button>
+  <div class="controls-strip desktop-only">
+    <span>WASD — шаг</span>
+    <span>Мышь — обзор</span>
+    <span>Shift — бег</span>
+    <span>Пробел — прыжок</span>
+    <span>ЛКМ / F — сканер</span>
+    <span>E — контакт</span>
+    <span>J — журнал</span>
+  </div>
+  <div class="controls-strip touch-hint">
+    <span>Левый стик — шаг и бег</span>
+    <span>Свайп по экрану — обзор</span>
+    <span>◎ — сканер</span>
+    <span>✋ — действие</span>
+    <span>Удобнее в горизонтали</span>
+  </div>
+</div>
+
+<!-- Модальный просмотр лога -->
+<div class="overlay" id="log-modal">
+  <div class="panel">
+    <h2 id="lm-title">Журнал</h2>
+    <div class="meta" id="lm-meta"></div>
+    <p id="lm-body"></p>
+    <div class="btn-row"><button class="btn" id="btn-log-close">Закрыть</button></div>
+  </div>
+</div>
+
+<!-- Журнал экспедиции -->
+<div class="overlay" id="journal-modal">
+  <div class="panel">
+    <h2>Журнал экспедиции</h2>
+    <div class="meta" id="jr-meta"></div>
+    <div id="jr-list"></div>
+    <div class="btn-row"><button class="btn" id="btn-jr-close">Вернуться</button></div>
+  </div>
+</div>
+
+<!-- Пауза -->
+<div class="overlay" id="pause-modal">
+  <div class="panel" style="text-align:center; max-width:440px;">
+    <h2>Пауза</h2>
+    <div class="meta">ПРОТОКОЛ ОЖИДАНИЯ // КЕРН-4</div>
+    <p class="desktop-only">Обзор работает с захватом мыши (клик в окно) либо простым перетаскиванием курсора.</p>
+    <p class="touch-hint" style="display:none;" id="pause-touch-tip">Левый стик двигает персонажа (тяните до края для бега). Свайп по свободному месту экрана крутит камеру. Поверните телефон горизонтально для широкого обзора.</p>
+    <div class="btn-row">
+      <button class="btn" id="btn-resume">Продолжить</button>
+      <button class="btn amber" id="btn-restart-pause">Сначала</button>
+    </div>
+  </div>
+</div>
+
+<!-- Финальный выбор в ядре Маяка -->
+<div class="overlay" id="choice-modal">
+  <div class="panel">
+    <h2>Ядро «МАЯК-7»</h2>
+    <div class="meta">ПИТАНИЕ: 100% // ОЖИДАНИЕ ДИРЕКТИВЫ ОПЕРАТОРА</div>
+    <p>«Он сказал тебе правду, Ворон-2. Моего тела давно нет в медблоке. Но страх Виктора, упрямство Елены и тепло Саши живут во мне. Если ты погасишь шпиль — мы исчезнем навсегда. Выбирай.»</p>
+    <button class="choice-card" id="ch-signal">
+      <strong>[1] Отправить сигнал на «Гелиос»</strong>
+      <span>Сохранить цифровой слепок Миры и память экипажа в орбитальном эфире. Риск: неизвестный ледниковый резонанс может уйти вместе с передачей.</span>
+    </button>
+    <button class="choice-card amber" id="ch-purge">
+      <strong>[2] Перегрузить ядро и запечатать Керн-4</strong>
+      <span>Уничтожить аномалию вместе со слепком станции. Безопасный протокол ценой полного забвения экипажа.</span>
+    </button>
+    <button class="choice-card purple" id="ch-true" disabled>
+      <strong id="ch-true-title">[3] Разделить частоту — Чистая волна (нужны все 4 осколка)</strong>
+      <span id="ch-true-desc">Соберите все 4 фиолетовых осколка памяти в кратере, чтобы получить формулу фильтрации Виктора.</span>
+    </button>
+    <div class="btn-row">
+      <button class="btn" id="btn-choice-back" style="padding:10px 20px;font-size:12px;">Отойти</button>
+    </div>
+  </div>
+</div>
+
+<!-- Концовка -->
+<div class="overlay" id="ending-modal">
+  <div class="panel" style="text-align:center;">
+    <div class="meta" id="end-tag">ПЕРЕДАЧА ЗАВЕРШЕНА</div>
+    <h2 id="end-title">Концовка</h2>
+    <p id="end-body" style="text-align:left;"></p>
+    <div class="stats-grid">
+      <div class="stat-tile"><div class="val" id="st-time">00:00</div><div class="lbl">Время</div></div>
+      <div class="stat-tile"><div class="val" id="st-relays">4/4</div><div class="lbl">Узлы связи</div></div>
+      <div class="stat-tile"><div class="val" id="st-echoes">0/4</div><div class="lbl">Осколки</div></div>
+    </div>
+    <div class="btn-row">
+      <button class="btn" id="btn-roam">Осмотреть мир</button>
+      <button class="btn amber" id="btn-replay">Начать заново</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+// ============================================================
+// 1. СЮЖЕТНЫЕ ДАННЫЕ И КОНФИГУРАЦИЯ МИРА
+// ============================================================
+const RELAY_DATA = [
+  {
+    id: 0, x: -26, z: 20, tx: -21, tz: 20,
+    short: '1', name: 'Жилой модуль А',
+    meta: 'ЖУРНАЛ КОМАНДИРА // ЕЛЕНА ВОРС // ДЕНЬ 41',
+    text: 'Буровая на глубине 800 метров вскрыла полость. Приборы сходят с ума: лёд поёт. Не ветер и не треск — голоса. Вчера я слышала, как за герметичной дверью меня позвал отец, которого нет уже десять лет. Я приказала остановить проходку. Громов отказался — сказал, что внизу не угроза, а память.',
+    radio: 'Первый узел в сети. Над кратером ожило сияние... Слышишь? Под ногами что-то тихо отзывается.'
+  },
+  {
+    id: 1, x: -27, z: -21, tx: -21, tz: -17,
+    short: '2', name: 'Био-купол',
+    meta: 'ЛАБОРАТОРНЫЙ ОТЧЁТ // САША ЛИН // ДЕНЬ 44',
+    text: 'Когда отопление упало ниже нуля, растения не погибли. Папоротники повернулись к центральному шпилю и начали светиться холодным бирюзовым светом. Этот ледниковый резонанс не ест и не нападает — он записывает наши воспоминания, как плёнка бережёт старую музыку.',
+    radio: 'Два узла активны. Био-купол снова тёплый. Прости, что голос дрожит — я начинаю вспоминать их лица.'
+  },
+  {
+    id: 2, x: 26, z: -23, tx: 21, tz: -17,
+    short: '3', name: 'Буровая станция',
+    meta: 'ТЕХНИЧЕСКАЯ ЗАПИСЬ // ВИКТОР ГРОМОВ // ДЕНЬ 47',
+    text: 'Корональный выброс уничтожит орбитальную сеть через трое суток — спасателей не будет. Елена хочет залить скважину, но я нашёл способ сохранить всех. Кристалл подо льдом держит структуру памяти без тела. Я отключу ограничитель и спущусь первым. Не плачьте по мне.',
+    radio: 'Третий луч сошёлся на шпиле. Остался медблок на юго-востоке. Прошу… доберись до него осторожно.'
+  },
+  {
+    id: 3, x: 25, z: 20, tx: 20, tz: 17,
+    short: '4', name: 'Медблок и Связь',
+    meta: 'ПОСЛЕДНЕЕ СООБЩЕНИЕ // ОЛЕГ КРАВЦОВ // ДЕНЬ 49',
+    text: 'Если это читает спасатель: не верь голосу из башни. Мира умерла на третью ночь после отказа генератора — я сам закрывал ей глаза. Та, кто зовёт тебя «Ворон-2», — цифровой слепок, который она успела подать в ядро перед остановкой сердца. Запустив передатчик, ты отправишь на «Гелиос» не только её, но и то, что поёт подо льдом.',
+    radio: 'Он сказал правду, Ворон-2. Ядро «МАЯК-7» в центре открыто. Поднимись на платформу — решение за тобой.'
+  }
+];
+
+const ECHO_DATA = [
+  {
+    id: 0, x: -14, z: 33, name: 'Осколок I: Кольцо Елены',
+    meta: 'ОСКОЛОК ПАМЯТИ 1/4 // НАЙДЕНО У СНЕГОХОДА',
+    text: 'Внутри кристалла звучит спокойный смех: «Если замёрзнешь, Мира, не думай о темноте. Вспомни горячий чай на пристани и наш первый смешной тост после запуска».'
+  },
+  {
+    id: 1, x: -38, z: -1, name: 'Осколок II: Блокнот Саши',
+    meta: 'ОСКОЛОК ПАМЯТИ 2/4 // ЗАВАЛЫ СОЛНЕЧНЫХ ПАНЕЛЕЙ',
+    text: 'Замер частоты: «Аномалия не перехватывает наш сигнал — она бережёт его, как оранжерея бережёт живой росток от полярного ветра».'
+  },
+  {
+    id: 2, x: 2, z: -37, name: 'Осколок III: Жетон Виктора',
+    meta: 'ОСКОЛОК ПАМЯТИ 3/4 // СЕВЕРНЫЙ ТОПЛИВНЫЙ СКЛАД',
+    text: '«Ключ фильтрации готов! Если разделить несущую волну на четыре фазы, сам резонанс спокойно уснёт подо льдом, а человеческая память уйдёт чистым лучом без помех».'
+  },
+  {
+    id: 3, x: 37, z: 0, name: 'Осколок IV: Плеер Миры',
+    meta: 'ОСКОЛОК ПАМЯТИ 4/4 // ОБЛОМКИ СПУТНИКОВОГО КРЫЛА',
+    text: 'Короткая фортепианная пьеса и шёпот: «Мы не просим спасти нас. Мы просим только, чтобы на орбите знали, что мы были здесь и не боялись».'
+  }
+];
+
+const ENDINGS = {
+  signal: {
+    tag: 'КОНЦОВКА 1 / 3 // ХОР В ЭФИРЕ',
+    title: 'Эхо на орбите',
+    fog: [0.06, 0.20, 0.24],
+    skyTop: [0.03, 0.16, 0.22],
+    skyHor: [0.16, 0.56, 0.52],
+    body: 'Ты подал полную мощность на антенну «МАЯК-7». Золотисто-бирюзовый столб света пробил полярные облака. Через шесть минут орбитальный ретранслятор «Гелиос» подтвердил приём: пять голосов, обрывки смеха, журнал Елены, стихи Саши — всё сохранилось в архиве. Но глубокой ночью на мониторах станции сами собой проступили странные концентрические узоры. Никто не знает, проснулся ли вместе с ними древний голос Керн-4.'
+  },
+  purge: {
+    tag: 'КОНЦОВКА 2 / 3 // ХОЛОДНАЯ ТИШИНА',
+    title: 'Запечатанный спутник',
+    fog: [0.16, 0.08, 0.09],
+    skyTop: [0.06, 0.04, 0.08],
+    skyHor: [0.34, 0.12, 0.14],
+    body: 'Краткая вспышка перегрузки погасила все четыре луча. Центральное ядро остыло, радиошум оборвался на полуслове, а Керн-4 впервые за долгие недели погрузился в абсолютный покой. Спасательный бот подобрал тебя на рассвете и доставил на «Гелиос» без малейших следов заражения. Только иногда, когда в шлеме выключается связь, тебе кажется, что далёкий снег всё ещё зовёт по имени.'
+  },
+  true: {
+    tag: 'ИСТИННАЯ КОНЦОВКА 3 / 3 // ЧИСТАЯ ВОЛНА',
+    title: 'Свет без помех',
+    fog: [0.07, 0.16, 0.26],
+    skyTop: [0.04, 0.11, 0.24],
+    skyHor: [0.46, 0.44, 0.28],
+    body: 'Введя четырёхфазную формулу Виктора и данные Саши, ты аккуратно отделил человеческую память от глубокого резонанса спутника. Бирюзовая волна мягко ушла обратно под ледник — туда, где ей и место. Ввысь поднялся чистый золотой луч. «Спасибо, Ворон-2, — прошептала Мира в последний раз. — Теперь нас услышат правильно». На рассвете небо над Керн-4 засияло золотым, и «Гелиос» принял безупречный сигнал без единой аномалии.'
+  }
+};
+
+// ============================================================
+// 2. МАТЕМАТИКА И РЕЛЬЕФ
+// ============================================================
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+const PAD_CENTERS = [
+  { x: 0, z: 38, r: 6.5, h: 0.2 },
+  ...RELAY_DATA.map(r => ({ x: r.x, z: r.z, r: 7.5, h: 0.35 })),
+  ...ECHO_DATA.map(e => ({ x: e.x, z: e.z, r: 3.5, h: 0.3 }))
+];
+
+function getTerrainHeight(x, z) {
+  const dist = Math.hypot(x, z);
+  let h = Math.sin(x * 0.085) * Math.cos(z * 0.075) * 0.55
+        + Math.sin(x * 0.19 + z * 0.13) * 0.18;
+
+  const centerBlend = 1 - smoothstep(9.0, 17.5, dist);
+  h = lerp(h, 1.85, centerBlend);
+
+  for (let i = 0; i < PAD_CENTERS.length; i++) {
+    const p = PAD_CENTERS[i];
+    const pd = Math.hypot(x - p.x, z - p.z);
+    if (pd < p.r + 5) {
+      const b = 1 - smoothstep(p.r, p.r + 5, pd);
+      h = lerp(h, p.h, b * 0.92);
+    }
+  }
+
+  if (dist > 47) {
+    const wallT = smoothstep(47, 82, dist);
+    const angle = Math.atan2(z, x);
+    const ridge = 0.72 + 0.28 * Math.sin(angle * 7.0 + 0.8) + 0.16 * Math.cos(angle * 13.0);
+    h += wallT * wallT * 27.0 * ridge;
+  }
+  return h;
+}
+
+function mat4Perspective(fov, aspect, near, far) {
+  const f = 1 / Math.tan(fov * 0.5);
+  const nf = 1 / (near - far);
+  const m = new Float32Array(16);
+  m[0] = f / aspect; m[5] = f;
+  m[10] = (far + near) * nf; m[11] = -1;
+  m[14] = (2 * far * near) * nf;
+  return m;
+}
+function mat4LookAt(eye, target, up) {
+  let zx = eye[0] - target[0], zy = eye[1] - target[1], zz = eye[2] - target[2];
+  let zl = Math.hypot(zx, zy, zz) || 1;
+  zx /= zl; zy /= zl; zz /= zl;
+  let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+  let xl = Math.hypot(xx, xy, xz) || 1;
+  xx /= xl; xy /= xl; xz /= xl;
+  const yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+  const m = new Float32Array(16);
+  m[0]=xx; m[1]=yx; m[2]=zx; m[4]=xy; m[5]=yy; m[6]=zy; m[8]=xz; m[9]=yz; m[10]=zz;
+  m[12] = -(xx*eye[0] + xy*eye[1] + xz*eye[2]);
+  m[13] = -(yx*eye[0] + yy*eye[1] + yz*eye[2]);
+  m[14] = -(zx*eye[0] + zy*eye[1] + zz*eye[2]);
+  m[15] = 1;
+  return m;
+}
+function mat4Model(tx, ty, tz, rx=0, ry=0, rz=0, s=1) {
+  const cy=Math.cos(ry), sy=Math.sin(ry);
+  const cx=Math.cos(rx), sx=Math.sin(rx);
+  const cz=Math.cos(rz), sz=Math.sin(rz);
+  const m = new Float32Array(16);
+  m[0]=(cy*cz+sy*sx*sz)*s; m[1]=(cx*sz)*s; m[2]=(-sy*cz+cy*sx*sz)*s;
+  m[4]=(-cy*sz+sy*sx*cz)*s; m[5]=(cx*cz)*s; m[6]=(sy*sz+cy*sx*cz)*s;
+  m[8]=(sy*cx)*s; m[9]=(-sx)*s; m[10]=(cy*cx)*s;
+  m[12]=tx; m[13]=ty; m[14]=tz; m[15]=1;
+  return m;
+}
+
+// ============================================================
+// 3. ПРОЦЕДУРНЫЙ ЗВУК (Web Audio API)
+// ============================================================
+class AudioEngine {
+  constructor() {
+    this.ctx = null; this.muted = false; this.master = null;
+    this.droneOsc = []; this.droneGain = null; this.windGain = null;
+    this.stepTimer = 0;
+  }
+  init() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(()=>{});
+      return;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.45;
+      this.master.connect(this.ctx.destination);
+
+      const bufSize = this.ctx.sampleRate * 3;
+      const noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      let b0=0, b1=0, b2=0;
+      for (let i=0; i<bufSize; i++) {
+        const white = Math.random()*2 - 1;
+        b0 = 0.997*b0 + white*0.029;
+        b1 = 0.985*b1 + white*0.032;
+        b2 = 0.950*b2 + white*0.048;
+        data[i] = (b0 + b1 + b2 + white*0.015) * 0.5;
+      }
+      const wind = this.ctx.createBufferSource();
+      wind.buffer = noiseBuf; wind.loop = true;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass'; filter.frequency.value = 260; filter.Q.value = 0.7;
+      const lfo = this.ctx.createOscillator();
+      const lfoG = this.ctx.createGain();
+      lfo.frequency.value = 0.09; lfoG.gain.value = 140;
+      lfo.connect(lfoG); lfoG.connect(filter.frequency); lfo.start();
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.value = 0.34;
+      wind.connect(filter); filter.connect(this.windGain); this.windGain.connect(this.master);
+      wind.start();
+
+      this.droneGain = this.ctx.createGain();
+      this.droneGain.gain.value = 0.11;
+      const droneLP = this.ctx.createBiquadFilter();
+      droneLP.type = 'lowpass'; droneLP.frequency.value = 320;
+      this.droneGain.connect(droneLP); droneLP.connect(this.master);
+      const freqs = [55, 82.4, 110, 130.8];
+      freqs.forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.value = f;
+        const g = this.ctx.createGain();
+        g.gain.value = idx === 0 ? 0.35 : 0.14;
+        osc.connect(g); g.connect(this.droneGain); osc.start();
+        this.droneOsc.push(osc);
+      });
+    } catch(e) {}
+  }
+  setHarmony(relaysOn) {
+    if (!this.ctx || !this.droneOsc.length) return;
+    const t = this.ctx.currentTime;
+    const chords = [
+      [55, 82.4, 103.8, 130.8],
+      [55, 82.4, 110.0, 130.8],
+      [65.4, 98.0, 123.5, 164.8],
+      [65.4, 98.0, 130.8, 164.8],
+      [73.4, 110.0, 146.8, 185.0]
+    ];
+    const c = chords[clamp(relaysOn, 0, 4)];
+    this.droneOsc.forEach((o, i) => o.frequency.setTargetAtTime(c[i], t, 1.5));
+  }
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this.muted ? 0 : 0.45, this.ctx.currentTime, 0.08);
+    }
+    return this.muted;
+  }
+  step(sprint) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(sprint ? 115 : 85, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.07);
+    g.gain.setValueAtTime(sprint ? 0.13 : 0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    osc.connect(g); g.connect(this.master);
+    osc.start(t); osc.stop(t + 0.1);
+  }
+  scanPulse() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(980, t + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(280, t + 1.1);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+    osc.connect(g); g.connect(this.master);
+    osc.start(t); osc.stop(t + 1.2);
+  }
+  relayOn() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [110, 165, 220, 330, 440].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = i < 2 ? 'sawtooth' : 'sine';
+      o.frequency.setValueAtTime(f * 0.5, t);
+      o.frequency.exponentialRampToValueAtTime(f, t + 0.55);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14 / (i*0.5 + 1), t + 0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 2.6);
+      o.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + 2.7);
+    });
+  }
+  echoCollect() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [523, 659, 784, 1046].forEach((f, i) => {
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, t + i*0.09);
+      g.gain.setValueAtTime(0.001, t + i*0.09);
+      g.gain.linearRampToValueAtTime(0.16, t + i*0.09 + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i*0.09 + 0.9);
+      o.connect(g); g.connect(this.master);
+      o.start(t + i*0.09); o.stop(t + i*0.09 + 0.95);
+    });
+  }
+  radioChirp() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(1180, t);
+    o.frequency.setValueAtTime(1540, t + 0.045);
+    g.gain.setValueAtTime(0.05, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.12);
+  }
+  hurtHum() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(68, t);
+    o.frequency.linearRampToValueAtTime(48, t + 0.18);
+    g.gain.setValueAtTime(0.12, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.24);
+  }
+}
+const audio = new AudioEngine();
+// ============================================================
+// 4. WEBGL 1.0 ШЕЙДЕРЫ (безопасные для мобильных GPU)
+// ============================================================
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl', { antialias: true, alpha: false }) ||
+           canvas.getContext('experimental-webgl');
+
+if (!gl) {
+  document.body.innerHTML = '<div style="padding:40px;font-family:sans-serif;color:#fff;">WebGL не поддерживается этим браузером.</div>';
+  throw new Error('WebGL unavailable');
+}
+
+function compileShader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    console.error('Shader error:', gl.getShaderInfoLog(s), src);
+    throw new Error(gl.getShaderInfoLog(s));
+  }
+  return s;
+}
+function createProg(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    console.error('Link error:', gl.getProgramInfoLog(p));
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+
+const PREC = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+`;
+
+const WORLD_VS = `
+attribute vec3 aPos;
+attribute vec3 aNorm;
+attribute vec2 aUV;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform mat4 uModel;
+varying vec3 vPos;
+varying vec3 vNorm;
+varying vec2 vUV;
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vPos = wp.xyz;
+  vNorm = normalize((uModel * vec4(aNorm, 0.0)).xyz + vec3(0.00001));
+  vUV = aUV;
+  gl_Position = uProj * uView * wp;
+}
+`;
+
+const WORLD_FS = PREC + `
+uniform sampler2D uTex;
+uniform vec3 uColor;
+uniform vec3 uEmissive;
+uniform vec3 uCamPos;
+uniform vec3 uCamDir;
+uniform float uFlash;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform vec3 uSkyTint;
+uniform vec3 uGroundTint;
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uLightPos[6];
+uniform vec3 uLightCol[6];
+uniform float uLightRad[6];
+uniform vec3 uScanOrigin;
+uniform float uScanRadius;
+uniform float uScanAlpha;
+uniform float uRough;
+varying vec3 vPos;
+varying vec3 vNorm;
+varying vec2 vUV;
+
+void main() {
+  vec3 tex = texture2D(uTex, vUV).rgb;
+  vec3 base = tex * uColor;
+  vec3 N = normalize(vNorm + vec3(0.00001));
+  vec3 toCam = uCamPos - vPos;
+  float dist = length(toCam);
+  vec3 V = toCam / max(dist, 0.0001);
+
+  float hemi = N.y * 0.5 + 0.5;
+  vec3 lit = base * mix(uGroundTint, uSkyTint, hemi);
+
+  float ndl = max(dot(N, uSunDir), 0.0);
+  vec3 H = normalize(uSunDir + V + vec3(0.00001));
+  float spec = pow(max(dot(N, H), 0.0001), mix(12.0, 48.0, 1.0 - uRough)) * (0.28 * (1.0 - uRough));
+  lit += base * uSunCol * ndl + uSunCol * spec * 0.6;
+
+  for (int i = 0; i < 6; i++) {
+    vec3 lvec = uLightPos[i] - vPos;
+    float ld = length(lvec);
+    float rad = uLightRad[i];
+    if (ld < rad) {
+      vec3 L = lvec / max(ld, 0.0001);
+      float att = 1.0 - ld / rad;
+      att = att * att;
+      float diff = max(dot(N, L), 0.0) * 0.85 + 0.15;
+      lit += base * uLightCol[i] * diff * att * 1.45;
+    }
+  }
+
+  if (uFlash > 0.01 && dist < 34.0) {
+    vec3 toFrag = -V;
+    float cone = dot(toFrag, uCamDir);
+    float spot = smoothstep(0.84, 0.96, cone);
+    float att = pow(max(1.0 - dist / 34.0, 0.0001), 1.8);
+    float diff = max(dot(N, V), 0.0) * 0.8 + 0.2;
+    lit += base * vec3(0.88, 0.96, 1.0) * spot * att * diff * 1.35 * uFlash;
+  }
+
+  lit += uEmissive;
+
+  if (uScanAlpha > 0.01) {
+    float sd = length(vPos - uScanOrigin);
+    float ring = smoothstep(1.8, 0.0, abs(sd - uScanRadius));
+    float grid = step(0.92, fract(vPos.x * 0.35)) + step(0.92, fract(vPos.z * 0.35));
+    float trail = smoothstep(uScanRadius, max(uScanRadius - 10.0, 0.0), sd) * step(sd, uScanRadius);
+    lit += vec3(0.18, 0.96, 0.88) * (ring * 1.6 + min(grid, 1.0) * trail * 0.32) * uScanAlpha;
+  }
+
+  float fogF = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  vec3 finalCol = mix(lit, uFogColor, clamp(fogF, 0.0, 1.0));
+  gl_FragColor = vec4(finalCol, 1.0);
+}
+`;
+
+const UNLIT_VS = `
+attribute vec3 aPos;
+attribute vec2 aUV;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform mat4 uModel;
+varying vec2 vUV;
+varying vec3 vPos;
+void main() {
+  vec4 wp = uModel * vec4(aPos, 1.0);
+  vPos = wp.xyz;
+  vUV = aUV;
+  gl_Position = uProj * uView * wp;
+}
+`;
+const UNLIT_FS = PREC + `
+uniform vec4 uColor;
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+uniform float uFogDensity;
+uniform float uMode;
+uniform float uTime;
+varying vec2 vUV;
+varying vec3 vPos;
+void main() {
+  vec4 col = uColor;
+  if (uMode > 0.5 && uMode < 1.5) {
+    float wave = sin(vUV.x * 18.0 + uTime * 0.45) * 0.5 + 0.5;
+    float wave2 = sin(vUV.x * 9.0 - uTime * 0.25 + vUV.y * 4.0) * 0.5 + 0.5;
+    float vert = sin(vUV.y * 3.14159);
+    float band = (0.35 + 0.65 * wave * wave2) * vert * vert;
+    col.rgb = mix(vec3(0.12, 0.92, 0.72), vec3(0.45, 0.42, 0.98), wave2);
+    col.a *= band;
+  } else if (uMode > 1.5 && uMode < 2.5) {
+    float b = sin(vUV.y * 36.0) * 0.22 + sin(vUV.y * 14.0 + 1.2) * 0.28 + 0.5;
+    vec3 c1 = vec3(0.28, 0.42, 0.58);
+    vec3 c2 = vec3(0.68, 0.62, 0.55);
+    float rim = smoothstep(0.0, 0.55, abs(sin(vUV.y * 3.14159)));
+    col.rgb = mix(c1, c2, b) * (0.55 + 0.45 * rim);
+    col.a = 1.0;
+  } else if (uMode > 2.5) {
+    float r = vUV.x;
+    float band = smoothstep(0.0, 0.1, r) * smoothstep(1.0, 0.88, r);
+    float stripes = 0.55 + 0.45 * sin(r * 48.0) * cos(r * 17.0);
+    col.rgb = mix(vec3(0.45, 0.62, 0.72), vec3(0.82, 0.75, 0.62), stripes);
+    col.a *= band * (0.32 + 0.45 * stripes);
+  }
+  if (uFogDensity > 0.0 && uMode < 0.5) {
+    float dist = length(uCamPos - vPos);
+    float fogF = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+    col.rgb = mix(col.rgb, uFogColor, clamp(fogF, 0.0, 1.0) * 0.65);
+  }
+  gl_FragColor = col;
+}
+`;
+
+const SKY_VS = `
+attribute vec3 aPos;
+uniform mat4 uProj;
+uniform mat4 uView;
+varying vec3 vDir;
+void main() {
+  vDir = aPos;
+  mat4 v = uView;
+  v[3][0] = 0.0; v[3][1] = 0.0; v[3][2] = 0.0;
+  gl_Position = uProj * v * vec4(aPos, 1.0);
+}
+`;
+const SKY_FS = PREC + `
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHor;
+varying vec3 vDir;
+void main() {
+  vec3 d = normalize(vDir + vec3(0.00001));
+  float t = clamp(d.y * 1.15, 0.0, 1.0);
+  vec3 c = mix(uSkyHor, uSkyTop, pow(max(t, 0.0001), 0.65));
+  float glow = pow(max(1.0 - abs(d.y), 0.0001), 8.0) * 0.16;
+  c += vec3(0.18, 0.48, 0.52) * glow;
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
+
+const PTS_VS = `
+attribute vec3 aPos;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform float uSize;
+uniform vec3 uCamPos;
+uniform float uSkyMode;
+void main() {
+  mat4 v = uView;
+  if (uSkyMode > 0.5) {
+    v[3][0] = 0.0; v[3][1] = 0.0; v[3][2] = 0.0;
+    gl_Position = uProj * v * vec4(aPos, 1.0);
+    gl_PointSize = uSize;
+  } else {
+    float dist = max(length(uCamPos - aPos), 1.5);
+    gl_Position = uProj * v * vec4(aPos, 1.0);
+    gl_PointSize = clamp(uSize * 20.0 / dist, 1.5, 6.5);
+  }
+}
+`;
+const PTS_FS = PREC + `
+uniform vec4 uColor;
+void main() {
+  vec2 c = gl_PointCoord - vec2(0.5);
+  float r = length(c);
+  if (r > 0.5) discard;
+  float a = smoothstep(0.5, 0.1, r) * uColor.a;
+  gl_FragColor = vec4(uColor.rgb, a);
+}
+`;
+
+const progWorld = createProg(WORLD_VS, WORLD_FS);
+const progUnlit = createProg(UNLIT_VS, UNLIT_FS);
+const progSky   = createProg(SKY_VS, SKY_FS);
+const progPts   = createProg(PTS_VS, PTS_FS);
+
+function makeTexture(drawFn) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  drawFn(ctx, 256);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return tex;
+}
+
+const texGround = makeTexture((ctx, s) => {
+  ctx.fillStyle = '#334654'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 480; i++) {
+    const x = Math.random()*s, y = Math.random()*s, r = 4 + Math.random()*22;
+    const g = ctx.createRadialGradient(x,y,1,x,y,r);
+    g.addColorStop(0, Math.random()>0.48 ? 'rgba(130,175,196,0.22)' : 'rgba(20,34,44,0.26)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(22,36,48,0.35)'; ctx.lineWidth = 1.2;
+  for (let i = 0; i < 28; i++) {
+    ctx.beginPath();
+    let x = Math.random()*s, y = Math.random()*s;
+    ctx.moveTo(x,y);
+    for (let k=0;k<4;k++) { x+=(Math.random()-0.5)*34; y+=(Math.random()-0.5)*34; ctx.lineTo(x,y); }
+    ctx.stroke();
+  }
+});
+
+const texMetal = makeTexture((ctx, s) => {
+  ctx.fillStyle = '#5c6e7b'; ctx.fillRect(0, 0, s, s);
+  ctx.strokeStyle = 'rgba(20,30,38,0.55)'; ctx.lineWidth = 3;
+  for (let y = 0; y < s; y += 64) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(s,y); ctx.stroke(); }
+  for (let x = 0; x < s; x += 128) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,s); ctx.stroke(); }
+  for (let i = 0; i < 220; i++) {
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(210,230,242,0.08)' : 'rgba(15,24,30,0.12)';
+    ctx.fillRect(Math.random()*s, Math.random()*s, 3+Math.random()*14, 2+Math.random()*8);
+  }
+  ctx.fillStyle = 'rgba(28,40,50,0.75)';
+  for (let y = 10; y < s; y += 64) {
+    for (let x = 10; x < s; x += 128) {
+      ctx.fillRect(x,y,4,4); ctx.fillRect(x+104,y,4,4);
+      ctx.fillRect(x,y+44,4,4); ctx.fillRect(x+104,y+44,4,4);
+    }
+  }
+});
+
+const texRock = makeTexture((ctx, s) => {
+  ctx.fillStyle = '#2b3844'; ctx.fillRect(0, 0, s, s);
+  for (let i = 0; i < 360; i++) {
+    ctx.fillStyle = Math.random()>0.55 ? 'rgba(92,122,140,0.22)' : 'rgba(12,18,24,0.32)';
+    ctx.fillRect(Math.random()*s, Math.random()*s, 8+Math.random()*28, 3+Math.random()*10);
+  }
+});
+
+const texWhite = makeTexture((ctx, s) => { ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,s,s); });
+
+// ============================================================
+// 5. ГЕНЕРАТОР 3D-МЕШЕЙ
+// ============================================================
+class MeshBuilder {
+  constructor() { this.v = []; }
+  pushVert(p, n, uv) { this.v.push(p[0],p[1],p[2], n[0],n[1],n[2], uv[0],uv[1]); }
+  tri(p0,p1,p2, n0,n1,n2, uv0=[0,0],uv1=[1,0],uv2=[1,1]) {
+    this.pushVert(p0,n0,uv0); this.pushVert(p1,n1,uv1); this.pushVert(p2,n2,uv2);
+  }
+  quad(p0,p1,p2,p3, uv0=[0,0],uv1=[1,0],uv2=[1,1],uv3=[0,1]) {
+    const ux=p1[0]-p0[0], uy=p1[1]-p0[1], uz=p1[2]-p0[2];
+    const vx=p2[0]-p0[0], vy=p2[1]-p0[1], vz=p2[2]-p0[2];
+    let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+    const nl = Math.hypot(nx,ny,nz) || 1;
+    const n = [nx/nl, ny/nl, nz/nl];
+    this.tri(p0,p1,p2, n,n,n, uv0,uv1,uv2);
+    this.tri(p0,p2,p3, n,n,n, uv0,uv2,uv3);
+  }
+  box(cx,cy,cz, w,h,d, ry=0, rx=0, uvS=0.5) {
+    const hx=w*0.5, hy=h*0.5, hz=d*0.5;
+    const cr=Math.cos(ry), sr=Math.sin(ry), cx_=Math.cos(rx), sx_=Math.sin(rx);
+    const xf = (x,y,z) => {
+      const y1 = y*cx_ - z*sx_, z1 = y*sx_ + z*cx_;
+      return [cx + x*cr + z1*sr, cy + y1, cz - x*sr + z1*cr];
+    };
+    const u=w*uvS, v=h*uvS, u2=d*uvS;
+    this.quad(xf(-hx,-hy, hz), xf( hx,-hy, hz), xf( hx, hy, hz), xf(-hx, hy, hz), [0,0],[u,0],[u,v],[0,v]);
+    this.quad(xf( hx,-hy,-hz), xf(-hx,-hy,-hz), xf(-hx, hy,-hz), xf( hx, hy,-hz), [0,0],[u,0],[u,v],[0,v]);
+    this.quad(xf( hx,-hy, hz), xf( hx,-hy,-hz), xf( hx, hy,-hz), xf( hx, hy, hz), [0,0],[u2,0],[u2,v],[0,v]);
+    this.quad(xf(-hx,-hy,-hz), xf(-hx,-hy, hz), xf(-hx, hy, hz), xf(-hx, hy,-hz), [0,0],[u2,0],[u2,v],[0,v]);
+    this.quad(xf(-hx, hy, hz), xf( hx, hy, hz), xf( hx, hy,-hz), xf(-hx, hy,-hz), [0,0],[u,0],[u,u2],[0,u2]);
+    this.quad(xf(-hx,-hy,-hz), xf( hx,-hy,-hz), xf( hx,-hy, hz), xf(-hx,-hy, hz), [0,0],[u,0],[u,u2],[0,u2]);
+  }
+  cyl(cx,cy,cz, rb,rt, h, segs=12, cap=true, uvS=0.5) {
+    const ny = (rb - rt) / Math.max(h, 0.001);
+    const nl = Math.hypot(1, ny);
+    for (let i=0; i<segs; i++) {
+      const a0 = i/segs*Math.PI*2, a1 = (i+1)/segs*Math.PI*2;
+      const c0=Math.cos(a0), s0=Math.sin(a0), c1=Math.cos(a1), s1=Math.sin(a1);
+      const p0=[cx+rb*c0, cy, cz+rb*s0], p1=[cx+rb*c1, cy, cz+rb*s1];
+      const p2=[cx+rt*c1, cy+h, cz+rt*s1], p3=[cx+rt*c0, cy+h, cz+rt*s0];
+      const n0=[c0/nl, ny/nl, s0/nl], n1=[c1/nl, ny/nl, s1/nl];
+      const u0=i/segs*4*uvS, u1=(i+1)/segs*4*uvS, v=h*uvS;
+      this.tri(p0,p1,p2, n0,n1,n1, [u0,0],[u1,0],[u1,v]);
+      this.tri(p0,p2,p3, n0,n1,n0, [u0,0],[u1,v],[u0,v]);
+      if (cap) {
+        this.tri([cx,cy+h,cz], p3, p2, [0,1,0],[0,1,0],[0,1,0], [0.5,0.5],[c0,s0],[c1,s1]);
+        this.tri([cx,cy,cz], p1, p0, [0,-1,0],[0,-1,0],[0,-1,0], [0.5,0.5],[c1,s1],[c0,s0]);
+      }
+    }
+  }
+  beam(p0, p1, r, segs=6) {
+    let dx=p1[0]-p0[0], dy=p1[1]-p0[1], dz=p1[2]-p0[2];
+    const dl=Math.hypot(dx,dy,dz)||1; dx/=dl; dy/=dl; dz/=dl;
+    const ref = Math.abs(dy) > 0.9 ? [1,0,0] : [0,1,0];
+    let ux=dy*ref[2]-dz*ref[1], uy=dz*ref[0]-dx*ref[2], uz=dx*ref[1]-dy*ref[0];
+    const ul=Math.hypot(ux,uy,uz)||1; ux/=ul; uy/=ul; uz/=ul;
+    const vx=dy*uz-dz*uy, vy=dz*ux-dx*uz, vz=dx*uy-dy*ux;
+    for (let i=0;i<segs;i++) {
+      const a0=i/segs*Math.PI*2, a1=(i+1)/segs*Math.PI*2;
+      const c0=Math.cos(a0)*r, s0=Math.sin(a0)*r, c1=Math.cos(a1)*r, s1=Math.sin(a1)*r;
+      const q0=[p0[0]+ux*c0+vx*s0, p0[1]+uy*c0+vy*s0, p0[2]+uz*c0+vz*s0];
+      const q1=[p0[0]+ux*c1+vx*s1, p0[1]+uy*c1+vy*s1, p0[2]+uz*c1+vz*s1];
+      const q2=[p1[0]+ux*c1+vx*s1, p1[1]+uy*c1+vy*s1, p1[2]+uz*c1+vz*s1];
+      const q3=[p1[0]+ux*c0+vx*s0, p1[1]+uy*c0+vy*s0, p1[2]+uz*c0+vz*s0];
+      this.quad(q0,q1,q2,q3, [0,0],[1,0],[1,1],[0,1]);
+    }
+  }
+  sphere(cx,cy,cz, r, segs=16, rings=10, half=false) {
+    const rMax = half ? rings/2 : rings;
+    for (let j=0;j<rMax;j++) {
+      const t0=j/rings*Math.PI, t1=(j+1)/rings*Math.PI;
+      const y0=Math.cos(t0), sr0=Math.sin(t0), y1=Math.cos(t1), sr1=Math.sin(t1);
+      for (let i=0;i<segs;i++) {
+        const a0=i/segs*Math.PI*2, a1=(i+1)/segs*Math.PI*2;
+        const n0=[sr0*Math.cos(a0), y0, sr0*Math.sin(a0)];
+        const n1=[sr0*Math.cos(a1), y0, sr0*Math.sin(a1)];
+        const n2=[sr1*Math.cos(a1), y1, sr1*Math.sin(a1)];
+        const n3=[sr1*Math.cos(a0), y1, sr1*Math.sin(a0)];
+        const p0=[cx+r*n0[0], cy+r*n0[1], cz+r*n0[2]];
+        const p1=[cx+r*n1[0], cy+r*n1[1], cz+r*n1[2]];
+        const p2=[cx+r*n2[0], cy+r*n2[1], cz+r*n2[2]];
+        const p3=[cx+r*n3[0], cy+r*n3[1], cz+r*n3[2]];
+        const uv0=[i/segs, j/rings], uv1=[(i+1)/segs, j/rings], uv2=[(i+1)/segs, (j+1)/rings], uv3=[i/segs, (j+1)/rings];
+        this.tri(p0,p1,p2, n0,n1,n2, uv0,uv1,uv2);
+        this.tri(p0,p2,p3, n0,n2,n3, uv0,uv2,uv3);
+      }
+    }
+  }
+  octa(r, h) {
+    const t=[0,h,0], b=[0,-h,0];
+    const m=[[r,0,0],[0,0,r],[-r,0,0],[0,0,-r]];
+    for (let i=0;i<4;i++) {
+      const a=m[i], c=m[(i+1)%4];
+      this.quad(t, a, c, t, [0.5,1],[0,0.5],[1,0.5],[0.5,1]);
+      this.quad(b, c, a, b, [0.5,0],[1,0.5],[0,0.5],[0.5,0]);
+    }
+  }
+  ringDisc(rIn, rOut, segs=40) {
+    for (let i=0;i<segs;i++) {
+      const a0=i/segs*Math.PI*2, a1=(i+1)/segs*Math.PI*2;
+      const c0=Math.cos(a0), s0=Math.sin(a0), c1=Math.cos(a1), s1=Math.sin(a1);
+      this.quad(
+        [rIn*c0, 0, rIn*s0], [rOut*c0, 0, rOut*s0],
+        [rOut*c1, 0, rOut*s1], [rIn*c1, 0, rIn*s1],
+        [0, i/segs], [1, i/segs], [1, (i+1)/segs], [0, (i+1)/segs]
+      );
+    }
+  }
+  terrain(size, segs, fn, uvS=0.12) {
+    const step = size / segs, half = size * 0.5, eps = 0.6;
+    const normAt = (x, z) => {
+      const hL=fn(x-eps,z), hR=fn(x+eps,z), hD=fn(x,z-eps), hU=fn(x,z+eps);
+      const nx=hL-hR, ny=2*eps, nz=hD-hU, nl=Math.hypot(nx,ny,nz)||1;
+      return [nx/nl, ny/nl, nz/nl];
+    };
+    for (let gz=0; gz<segs; gz++) {
+      for (let gx=0; gx<segs; gx++) {
+        const x0=-half+gx*step, z0=-half+gz*step;
+        const x1=x0+step, z1=z0+step;
+        const p0=[x0, fn(x0,z0), z0], p1=[x0, fn(x0,z1), z1];
+        const p2=[x1, fn(x1,z1), z1], p3=[x1, fn(x1,z0), z0];
+        const n0=normAt(x0,z0), n1=normAt(x0,z1), n2=normAt(x1,z1), n3=normAt(x1,z0);
+        this.tri(p0,p1,p2, n0,n1,n2, [x0*uvS,z0*uvS],[x0*uvS,z1*uvS],[x1*uvS,z1*uvS]);
+        this.tri(p0,p2,p3, n0,n2,n3, [x0*uvS,z0*uvS],[x1*uvS,z1*uvS],[x1*uvS,z0*uvS]);
+      }
+    }
+  }
+  upload() {
+    const arr = new Float32Array(this.v);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+    return { vbo, count: this.v.length / 8 };
+  }
+}
+// ============================================================
+// 6. ПОСТРОЕНИЕ 3D-МИРА И КОЛЛИЗИЙ
+// ============================================================
+const colliders = [];
+const mbGround = new MeshBuilder();
+const mbMetal  = new MeshBuilder();
+const mbRock   = new MeshBuilder();
+const mbDark   = new MeshBuilder();
+
+mbGround.terrain(176, 86, getTerrainHeight, 0.14);
+
+const cy0 = getTerrainHeight(0, 0);
+mbMetal.cyl(0, cy0 - 0.6, 0, 9.6, 9.2, 0.9, 8, true, 0.25);
+mbMetal.cyl(0, cy0 + 0.3, 0, 6.2, 5.7, 0.5, 8, true, 0.3);
+for (let i = 0; i < 4; i++) {
+  const a = i * Math.PI * 0.5 + Math.PI * 0.25;
+  const px = Math.cos(a) * 5.2, pz = Math.sin(a) * 5.2;
+  mbMetal.box(px, cy0 + 6.5, pz, 1.5, 13.0, 2.2, -a);
+  mbDark.box(Math.cos(a)*4.2, cy0 + 13.2, Math.sin(a)*4.2, 1.0, 4.2, 1.1, -a);
+  colliders.push({ type: 'circle', x: px, z: pz, r: 1.4 });
+}
+mbMetal.cyl(0, cy0 + 16.5, 0, 2.1, 0.35, 10.5, 6, true, 0.4);
+mbDark.cyl(0, cy0 + 1.0, 0, 1.65, 1.2, 3.0, 8, true, 0.5);
+mbMetal.box(0, cy0 + 1.35, 5.8, 1.6, 1.5, 0.9, 0);
+colliders.push({ type: 'circle', x: 0, z: 0, r: 1.9 });
+colliders.push({ type: 'circle', x: 0, z: 5.8, r: 1.1 });
+
+const spY = getTerrainHeight(0, 38);
+mbMetal.box(-3.6, spY + 1.25, 39.2, 2.8, 2.3, 4.1, 0.38, -0.14);
+mbDark.box(-3.6, spY + 0.55, 37.3, 1.6, 0.9, 0.9, 0.38);
+mbMetal.box(3.4, spY + 0.65, 38.6, 1.4, 1.1, 1.4, 0.2);
+mbMetal.box(2.5, spY + 0.45, 36.8, 0.9, 0.75, 0.9, -0.35);
+colliders.push({ type: 'circle', x: -3.6, z: 39.2, r: 2.3 });
+colliders.push({ type: 'circle', x: 3.4, z: 38.6, r: 1.1 });
+
+RELAY_DATA.forEach((r, idx) => {
+  const gy = getTerrainHeight(r.x, r.z);
+  mbMetal.cyl(r.x, gy - 0.5, r.z, 5.8, 5.5, 0.75, 8, true, 0.3);
+  if (idx === 0) {
+    mbMetal.box(r.x, gy + 1.85, r.z, 6.2, 3.2, 4.4, 0.15);
+    mbDark.box(r.x + 2.8, gy + 1.35, r.z + 1.2, 1.4, 2.2, 1.4, 0.15);
+    colliders.push({ type: 'circle', x: r.x, z: r.z, r: 3.1 });
+  } else if (idx === 1) {
+    mbMetal.cyl(r.x, gy + 0.25, r.z, 4.2, 4.0, 0.85, 14, true, 0.3);
+    mbDark.cyl(r.x, gy + 1.1, r.z, 0.45, 0.15, 2.8, 6, true, 0.5);
+    colliders.push({ type: 'circle', x: r.x, z: r.z, r: 3.6 });
+  } else if (idx === 2) {
+    mbDark.cyl(r.x, gy + 0.2, r.z, 2.2, 1.9, 0.4, 10, true, 0.4);
+    for (let k=0;k<4;k++) {
+      const a = k*Math.PI*0.5 + 0.4;
+      mbMetal.beam([r.x+Math.cos(a)*2.9, gy+0.2, r.z+Math.sin(a)*2.9], [r.x+Math.cos(a)*0.6, gy+9.8, r.z+Math.sin(a)*0.6], 0.22, 6);
+    }
+    mbMetal.box(r.x, gy + 9.9, r.z, 1.6, 0.7, 1.6, 0);
+    mbMetal.box(r.x + 3.6, gy + 1.0, r.z - 2.4, 1.8, 1.7, 1.8, 0.3);
+    colliders.push({ type: 'circle', x: r.x, z: r.z, r: 2.3 });
+    colliders.push({ type: 'circle', x: r.x + 3.6, z: r.z - 2.4, r: 1.3 });
+  } else {
+    mbMetal.cyl(r.x, gy + 0.25, r.z, 3.3, 3.2, 2.8, 12, true, 0.35);
+    mbDark.box(r.x - 0.5, gy + 3.4, r.z, 0.5, 1.8, 0.5, 0);
+    mbMetal.cyl(r.x - 0.5, gy + 4.3, r.z, 0.3, 2.4, 0.65, 12, true, 0.4);
+    colliders.push({ type: 'circle', x: r.x, z: r.z, r: 3.3 });
+  }
+  const mx = r.tx, mz = r.tz, my = getTerrainHeight(mx, mz);
+  mbMetal.cyl(mx, my - 0.4, mz, 0.7, 0.26, 9.8, 8, true, 0.4);
+  mbDark.box(mx, my + 1.1, mz, 1.25, 1.5, 1.05, 0);
+  colliders.push({ type: 'circle', x: mx, z: mz, r: 0.95 });
+});
+
+{ const y = getTerrainHeight(-16.5, 33.5); mbMetal.box(-16.5, y+0.8, 33.5, 2.6, 1.3, 3.6, 0.6, 0.12); mbDark.box(-16.5, y+0.3, 33.5, 2.9, 0.5, 3.9, 0.6); colliders.push({type:'circle', x:-16.5, z:33.5, r:1.9}); }
+{ const y = getTerrainHeight(-40, -2.5); mbDark.box(-40, y+1.2, -2.5, 5.2, 0.18, 2.6, 0.4, 0.65); }
+{ const y = getTerrainHeight(4.5, -39); mbMetal.cyl(4.5, y-0.2, -39, 1.3, 1.3, 4.2, 10); mbMetal.cyl(7.2, y-0.2, -38.5, 1.1, 1.1, 3.6, 10); colliders.push({type:'circle', x:5.8, z:-38.8, r:2.4}); }
+{ const y = getTerrainHeight(39.5, -1); mbMetal.box(39.5, y+1.4, -1, 4.8, 0.2, 2.2, -0.5, -0.55); }
+
+const pylonPositions = [];
+function addTrailPylons(x0, z0, x1, z1, count) {
+  for (let i = 1; i < count; i++) {
+    const t = i / count;
+    const x = lerp(x0, x1, t), z = lerp(z0, z1, t);
+    const y = getTerrainHeight(x, z);
+    mbDark.cyl(x, y - 0.1, z, 0.14, 0.1, 1.85, 6, true, 0.5);
+    pylonPositions.push({ x, y: y + 1.9, z });
+  }
+}
+addTrailPylons(0, 35, 0, 10, 4);
+addTrailPylons(0, 33, -20, 21, 4);
+addTrailPylons(-22, 17, -23, -15, 4);
+addTrailPylons(-18, -19, 18, -19, 4);
+addTrailPylons(22, -15, 22, 15, 4);
+addTrailPylons(18, 19, 5, 34, 3);
+
+let seed = 4219;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+for (let i = 0; i < 42; i++) {
+  const a = (i / 42) * Math.PI * 2 + (rnd() - 0.5) * 0.12;
+  const r = 43 + rnd() * 20;
+  const rx = Math.cos(a) * r, rz = Math.sin(a) * r;
+  const ry = getTerrainHeight(rx, rz);
+  const h = 4 + rnd() * 14, w = 2.4 + rnd() * 5.2;
+  mbRock.cyl(rx, ry - 1.5, rz, w, w * (0.18 + rnd() * 0.25), h, 5 + Math.floor(rnd()*3), true, 0.22);
+  if (r < 52) colliders.push({ type: 'circle', x: rx, z: rz, r: w * 0.68 });
+}
+const rockSpots = [[-11,22],[11,25],[-15,-4],[15,-5],[-34,11],[34,11],[-9,-28],[14,-31],[-29,31],[31,-32]];
+rockSpots.forEach(([x,z]) => {
+  const y = getTerrainHeight(x,z);
+  const h = 1.6 + rnd()*2.2, w = 1.4 + rnd()*1.6;
+  mbRock.cyl(x, y - 0.5, z, w, w*0.35, h, 6, true, 0.35);
+  colliders.push({ type: 'circle', x, z, r: w * 0.72 });
+});
+
+const meshGround = mbGround.upload();
+const meshMetal  = mbMetal.upload();
+const meshRock   = mbRock.upload();
+const meshDark   = mbDark.upload();
+
+const mbUnitSphere = new MeshBuilder(); mbUnitSphere.sphere(0,0,0, 1, 18, 12, false);
+const meshSphere = mbUnitSphere.upload();
+
+const mbDome = new MeshBuilder(); mbDome.sphere(0,0,0, 4.05, 18, 10, true);
+const meshDome = mbDome.upload();
+
+const mbOcta = new MeshBuilder(); mbOcta.octa(0.55, 0.92);
+const meshOcta = mbOcta.upload();
+
+const mbCube = new MeshBuilder(); mbCube.box(0,0,0, 1,1,1, 0,0,1);
+const meshCube = mbCube.upload();
+
+const mbRing = new MeshBuilder(); mbRing.ringDisc(1.38, 2.38, 48);
+const meshRing = mbRing.upload();
+
+const relayBeams = RELAY_DATA.map(r => {
+  const b = new MeshBuilder();
+  const y0 = getTerrainHeight(r.tx, r.tz) + 9.7;
+  b.beam([r.tx, y0, r.tz], [0, cy0 + 13.8, 0], 0.24, 6);
+  return b.upload();
+});
+const mbSkyBeam = new MeshBuilder();
+mbSkyBeam.cyl(0, 0, 0, 0.95, 1.85, 130, 12, false, 1);
+const meshSkyBeam = mbSkyBeam.upload();
+
+const mbAurora = new MeshBuilder();
+for (let i = 0; i < 36; i++) {
+  const t0 = i/36, t1 = (i+1)/36;
+  const a0 = -2.6 + t0 * 4.4, a1 = -2.6 + t1 * 4.4;
+  const r0 = 78 + Math.sin(t0*10)*9, r1 = 78 + Math.sin(t1*10)*9;
+  mbAurora.quad(
+    [Math.cos(a0)*r0, 32, Math.sin(a0)*r0], [Math.cos(a1)*r1, 32, Math.sin(a1)*r1],
+    [Math.cos(a1)*r1, 58, Math.sin(a1)*r1], [Math.cos(a0)*r0, 58, Math.sin(a0)*r0],
+    [t0,0],[t1,0],[t1,1],[t0,1]
+  );
+}
+const meshAurora = mbAurora.upload();
+
+const starArr = new Float32Array(700 * 3);
+for (let i = 0; i < 700; i++) {
+  const th = rnd()*Math.PI*2;
+  const ph = Math.acos(rnd()*0.95 + 0.05);
+  starArr[i*3]   = Math.sin(ph)*Math.cos(th)*90;
+  starArr[i*3+1] = Math.cos(ph)*90;
+  starArr[i*3+2] = Math.sin(ph)*Math.sin(th)*90;
+}
+const starVBO = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, starVBO);
+gl.bufferData(gl.ARRAY_BUFFER, starArr, gl.STATIC_DRAW);
+
+const SNOW_N = 480;
+const snowArr = new Float32Array(SNOW_N * 3);
+for (let i = 0; i < SNOW_N; i++) {
+  snowArr[i*3]   = (Math.random()-0.5)*56;
+  snowArr[i*3+1] = Math.random()*26;
+  snowArr[i*3+2] = (Math.random()-0.5)*56;
+}
+const snowVBO = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, snowVBO);
+gl.bufferData(gl.ARRAY_BUFFER, snowArr, gl.DYNAMIC_DRAW);
+
+// ============================================================
+// 7. СОСТОЯНИЕ ИГРЫ И TOUCH-АДАПТЕР
+// ============================================================
+const anomalies = [
+  { cx: -21, cz: 10, rx: 5.5, rz: 4.5, spd: 0.42, phase: 0.2, x:0, y:0, z:0, calm: 0, danger: 0 },
+  { cx: -17, cz: -22, rx: 5.2, rz: 4.8, spd: 0.48, phase: 1.7, x:0, y:0, z:0, calm: 0, danger: 0 },
+  { cx: 18, cz: -14, rx: 5.8, rz: 4.2, spd: 0.45, phase: 3.1, x:0, y:0, z:0, calm: 0, danger: 0 },
+  { cx: 16, cz: 10, rx: 5.0, rz: 5.0, spd: 0.40, phase: 4.5, x:0, y:0, z:0, calm: 0, danger: 0 }
+];
+
+const state = {
+  mode: 'title',
+  touchMode: false,
+  time: 0,
+  playTime: 0,
+  hp: 100,
+  flash: 1,
+  relaysOn: [false, false, false, false],
+  echoes: [false, false, false, false],
+  logs: [],
+  endingKey: null,
+  player: { x: 0, y: getTerrainHeight(0, 38) + 1.75, z: 38, vy: 0, yaw: 0, pitch: 0.08, grounded: true, bob: 0 },
+  scanOrigin: [0, 0, 0],
+  scanRadius: 0,
+  scanAlpha: 0,
+  scanCD: 0,
+  pointerLocked: false,
+  dragging: false,
+  lastMX: 0, lastMY: 0,
+  keys: {},
+  joy: { id: null, x: 0, y: 0 },
+  lookTouch: { id: null, x: 0, y: 0 },
+  touchJump: false,
+  radioQueue: [],
+  radioTimer: 0,
+  hurtTimer: 0,
+  currentPrompt: null
+};
+
+const $ = id => document.getElementById(id);
+const cmpEl = $('compass'), objText = $('obj-text');
+const mmCtx = $('minimap').getContext('2d');
+const promptEl = $('prompt'), reticleEl = $('reticle');
+const radioBox = $('radio-box'), radioSpeaker = $('radio-speaker'), radioText = $('radio-text');
+const joyZone = $('joy-zone'), joyKnob = $('joy-knob');
+const tbScan = $('tb-scan'), tbScanLbl = $('tb-scan-lbl');
+const tbInteract = $('tb-interact'), tbIntLbl = $('tb-int-lbl');
+const tbFlash = $('tb-flash'), tbMute = $('tb-mute'), tbFs = $('tb-fs');
+
+if (document.documentElement.requestFullscreen) {
+  tbFs.style.display = 'flex';
+}
+
+function enableTouchMode() {
+  if (state.touchMode) return;
+  state.touchMode = true;
+  document.body.classList.add('touch-mode');
+  const tip = $('pause-touch-tip');
+  if (tip) tip.style.display = 'block';
+  resize();
+}
+
+if (
+  (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+  /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+) {
+  enableTouchMode();
+}
+window.addEventListener('touchstart', () => {
+  enableTouchMode();
+  audio.init();
+}, { passive: true, once: true });
+
+function resetTouchInput() {
+  state.joy.id = null; state.joy.x = 0; state.joy.y = 0;
+  state.lookTouch.id = null;
+  state.touchJump = false;
+  state.dragging = false;
+  joyKnob.style.transform = 'translate(-50%, -50%)';
+  joyZone.classList.remove('sprint');
+}
+
+function syncUtilityIcons() {
+  tbFlash.classList.toggle('on', state.flash > 0.5);
+  tbFlash.classList.toggle('off', state.flash <= 0.5);
+  tbMute.textContent = audio.muted ? '🔇' : '🔊';
+  tbMute.classList.toggle('on', !audio.muted);
+  tbMute.classList.toggle('off', audio.muted);
+  $('log-count').textContent = String(state.logs.length);
+  $('touch-log-count').textContent = String(state.logs.length);
+}
+
+function queueRadio(speaker, text, warn=false, dur=7.5) {
+  state.radioQueue.push({ speaker, text, warn, dur });
+  if (state.radioTimer <= 0) nextRadio();
+}
+function nextRadio() {
+  const item = state.radioQueue.shift();
+  if (!item) { radioBox.style.display = 'none'; state.radioTimer = 0; return; }
+  radioSpeaker.textContent = item.speaker;
+  radioText.textContent = item.text;
+  radioBox.className = item.warn ? 'warn' : '';
+  radioBox.style.display = 'block';
+  state.radioTimer = item.dur;
+  audio.radioChirp();
+}
+
+function addLog(title, meta, text, isEcho=false) {
+  state.logs.push({ title, meta, text, isEcho });
+  syncUtilityIcons();
+  $('lm-title').textContent = title;
+  $('lm-meta').textContent = meta;
+  $('lm-body').textContent = text;
+  setMode('modal');
+  $('log-modal').classList.add('open');
+}
+
+function setMode(m) {
+  state.mode = m;
+  const hudOn = (m === 'play' || m === 'roam');
+  document.body.classList.toggle('hud-on', hudOn);
+  $('top-hud').style.display = hudOn ? 'flex' : 'none';
+  $('bottom-left').style.display = hudOn ? 'flex' : 'none';
+  $('bottom-right').style.display = (hudOn && !state.touchMode) ? 'flex' : 'none';
+  reticleEl.style.display = hudOn ? 'block' : 'none';
+  if (!hudOn) {
+    promptEl.style.display = 'none';
+    resetTouchInput();
+    document.exitPointerLock?.();
+  }
+}
+
+function resetGame() {
+  state.playTime = 0; state.hp = 100; state.flash = 1;
+  state.relaysOn = [false,false,false,false];
+  state.echoes = [false,false,false,false];
+  state.logs = []; state.endingKey = null;
+  state.radioQueue = []; state.radioTimer = 0; radioBox.style.display = 'none';
+  state.scanAlpha = 0; state.scanCD = 0; state.scanRadius = 0;
+  state.player = { x: 0, y: getTerrainHeight(0, 38) + 1.75, z: 38, vy: 0, yaw: 0, pitch: 0.08, grounded: true, bob: 0 };
+  anomalies.forEach(a => { a.calm = 0; a.danger = 0; });
+  resetTouchInput();
+  syncUtilityIcons();
+  audio.setHarmony(0);
+  updateObjective();
+}
+
+function lockPointerSafe() {
+  if (state.touchMode) return;
+  try {
+    const req = canvas.requestPointerLock?.();
+    if (req && typeof req.catch === 'function') req.catch(() => {});
+  } catch (e) {}
+}
+
+function updateObjective() {
+  const n = state.relaysOn.filter(Boolean).length;
+  const e = state.echoes.filter(Boolean).length;
+  if (state.endingKey) {
+    objText.textContent = `Свободный обзор (${e}/4 осколков)`;
+  } else if (n < 4) {
+    objText.textContent = `Узлы: ${n}/4 · Осколки: ${e}/4`;
+  } else {
+    objText.textContent = `К ядру «МАЯК-7» (${e}/4 осколков)`;
+  }
+}
+
+function triggerScan() {
+  if (state.scanCD > 0) return;
+  state.scanCD = 2.1;
+  state.scanOrigin = [state.player.x, state.player.y - 0.8, state.player.z];
+  state.scanRadius = 0.5;
+  state.scanAlpha = 1.0;
+  $('scan-flash').style.opacity = '0.85';
+  setTimeout(() => $('scan-flash').style.opacity = '0', 160);
+  audio.scanPulse();
+
+  let calmed = 0;
+  anomalies.forEach(a => {
+    if (Math.hypot(a.x - state.player.x, a.z - state.player.z) < 18) {
+      a.calm = 6.5; calmed++;
+    }
+  });
+  for (let i = 0; i < ECHO_DATA.length; i++) {
+    if (state.echoes[i]) continue;
+    const ec = ECHO_DATA[i];
+    if (Math.hypot(ec.x - state.player.x, ec.z - state.player.z) < 11) {
+      collectEcho(i);
+      return;
+    }
+  }
+  if (calmed > 0) {
+    queueRadio('СКАНЕР «ВОРОН-2»', 'Импульс стабилизировал ближайшую аномалию на 6 секунд.', false, 3.2);
+  }
+}
+
+function collectEcho(i) {
+  if (state.echoes[i]) return;
+  state.echoes[i] = true;
+  state.hp = Math.min(100, state.hp + 20);
+  audio.echoCollect();
+  const ec = ECHO_DATA[i];
+  updateObjective();
+  addLog(ec.name, ec.meta, ec.text, true);
+  if (state.echoes.every(Boolean)) {
+    queueRadio('СКАНЕР «ВОРОН-2»', 'Все 4 осколка собраны! Формула фильтрации Виктора загружена для финала.', false, 6.0);
+  }
+}
+
+function activateRelay(i) {
+  if (state.relaysOn[i]) return;
+  state.relaysOn[i] = true;
+  state.hp = 100;
+  const n = state.relaysOn.filter(Boolean).length;
+  audio.relayOn();
+  audio.setHarmony(n);
+  const r = RELAY_DATA[i];
+  updateObjective();
+  addLog(`Узел №${i+1}: ${r.name}`, r.meta, r.text, false);
+  queueRadio('МИРА ТЕН // МАЯК-7', r.radio, n === 4, 8.2);
+}
+
+function openChoiceModal() {
+  const eCount = state.echoes.filter(Boolean).length;
+  const trueBtn = $('ch-true');
+  if (eCount >= 4) {
+    trueBtn.disabled = false;
+    $('ch-true-title').textContent = '[3] Разделить частоту — Чистая волна [ОТКРЫТО]';
+    $('ch-true-desc').textContent = 'Использовать формулу Виктора и данные Саши: отделить голоса экипажа от ледникового резонанса и отправить чистый сигнал.';
+  } else {
+    trueBtn.disabled = true;
+    $('ch-true-title').textContent = `[3] Разделить частоту (${eCount}/4 осколков памяти)`;
+    $('ch-true-desc').textContent = 'Исследуйте кратер с помощью сканера, чтобы собрать все 4 фиолетовых осколка памяти.';
+  }
+  setMode('choice');
+  $('choice-modal').classList.add('open');
+}
+
+function triggerEnding(key) {
+  $('choice-modal').classList.remove('open');
+  state.endingKey = key;
+  const end = ENDINGS[key];
+  $('end-tag').textContent = end.tag;
+  $('end-title').textContent = end.title;
+  $('end-body').textContent = end.body;
+  const mm = String(Math.floor(state.playTime / 60)).padStart(2,'0');
+  const ss = String(Math.floor(state.playTime % 60)).padStart(2,'0');
+  $('st-time').textContent = `${mm}:${ss}`;
+  $('st-relays').textContent = `${state.relaysOn.filter(Boolean).length}/4`;
+  $('st-echoes').textContent = `${state.echoes.filter(Boolean).length}/4`;
+  audio.relayOn();
+  setMode('ending');
+  $('ending-modal').classList.add('open');
+}
+
+function handleInteract() {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  const cp = state.currentPrompt;
+  if (!cp) return;
+  if (cp.type === 'relay') activateRelay(cp.id);
+  else if (cp.type === 'echo') collectEcho(cp.id);
+  else if (cp.type === 'core') openChoiceModal();
+}
+
+function tryJumpNow() {
+  const p = state.player;
+  if ((state.mode === 'play' || state.mode === 'roam') && p.grounded) {
+    p.vy = 6.2; p.grounded = false;
+  }
+}
+// ============================================================
+// 8. УПРАВЛЕНИЕ: СЕНСОР, МЫШЬ И КЛАВИАТУРА
+// ============================================================
+$('btn-start').onclick = () => {
+  audio.init();
+  resetGame();
+  $('title-screen').classList.remove('open');
+  setMode('play');
+  lockPointerSafe();
+  queueRadio('МИРА ТЕН // МАЯК-7', 'Приём... Капсула «Ворон-2», ты слышишь? База погружена в ночь. Подними четыре узла связи по краям кратера, и центральный шпиль откроется.', false, 8.8);
+};
+$('btn-log-close').onclick = () => {
+  $('log-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-jr-close').onclick = () => {
+  $('journal-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-resume').onclick = () => {
+  $('pause-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-restart-pause').onclick = () => {
+  $('pause-modal').classList.remove('open');
+  resetGame();
+  setMode('play');
+  lockPointerSafe();
+};
+$('btn-choice-back').onclick = () => {
+  $('choice-modal').classList.remove('open');
+  setMode('play');
+  lockPointerSafe();
+};
+$('ch-signal').onclick = () => triggerEnding('signal');
+$('ch-purge').onclick  = () => triggerEnding('purge');
+$('ch-true').onclick   = () => { if (state.echoes.every(Boolean)) triggerEnding('true'); };
+$('btn-roam').onclick  = () => {
+  $('ending-modal').classList.remove('open');
+  setMode('roam'); updateObjective(); lockPointerSafe();
+};
+$('btn-replay').onclick = () => {
+  $('ending-modal').classList.remove('open');
+  resetGame(); setMode('play'); lockPointerSafe();
+  queueRadio('МИРА ТЕН // МАЯК-7', 'Связь восстановлена. Новый спуск начат.', false, 4.5);
+};
+
+function openJournal() {
+  const list = $('jr-list');
+  $('jr-meta').textContent = `Узлы: ${state.relaysOn.filter(Boolean).length}/4 · Осколки памяти: ${state.echoes.filter(Boolean).length}/4`;
+  if (!state.logs.length) {
+    list.innerHTML = '<p style="color:#95b6c5;">Пока нет записей. Подойдите к любому узлу связи или найдите фиолетовые осколки памяти в кратере.</p>';
+  } else {
+    list.innerHTML = state.logs.map(l =>
+      `<div class="log-card ${l.isEcho ? 'echo' : ''}"><h4>${l.title} — ${l.meta}</h4><p>${l.text}</p></div>`
+    ).join('');
+  }
+  setMode('modal');
+  $('journal-modal').classList.add('open');
+}
+
+// Тап по подсказке взаимодействия
+promptEl.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init(); handleInteract();
+}, { passive: false });
+promptEl.addEventListener('click', () => { audio.init(); handleInteract(); });
+
+// Кнопки верхнего тулбара (touch)
+$('tb-journal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+tbFlash.addEventListener('click', e => {
+  e.stopPropagation();
+  state.flash = state.flash > 0.5 ? 0 : 1;
+  syncUtilityIcons();
+});
+tbMute.addEventListener('click', e => {
+  e.stopPropagation();
+  audio.init(); audio.toggleMute(); syncUtilityIcons();
+});
+$('tb-pause').addEventListener('click', e => {
+  e.stopPropagation();
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  setMode('pause');
+  $('pause-modal').classList.add('open');
+});
+tbFs.addEventListener('click', e => {
+  e.stopPropagation();
+  try {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen?.();
+  } catch (err) {}
+});
+
+// Правый кластер игровых кнопок (мгновенная реакция на touchstart)
+tbScan.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  if (state.mode === 'play' || state.mode === 'roam') triggerScan();
+}, { passive: false });
+tbScan.addEventListener('mousedown', e => { e.stopPropagation(); });
+tbScan.addEventListener('click', e => {
+  e.stopPropagation();
+  if (!state.touchMode && (state.mode === 'play' || state.mode === 'roam')) triggerScan();
+});
+
+const tbJump = $('tb-jump');
+tbJump.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  state.touchJump = true;
+  tryJumpNow();
+}, { passive: false });
+tbJump.addEventListener('touchend', e => { e.stopPropagation(); state.touchJump = false; });
+tbJump.addEventListener('touchcancel', () => { state.touchJump = false; });
+
+tbInteract.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init(); handleInteract();
+}, { passive: false });
+tbInteract.addEventListener('click', e => {
+  e.stopPropagation();
+  if (!state.touchMode) handleInteract();
+});
+
+// Виртуальный джойстик (левый палец)
+function updateJoyFromPoint(clientX, clientY) {
+  const rect = joyZone.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const maxR = rect.width * 0.40;
+  let dx = clientX - cx, dy = clientY - cy;
+  const d = Math.hypot(dx, dy);
+  if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+  state.joy.x = dx / maxR;
+  state.joy.y = -dy / maxR;
+  joyKnob.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
+  joyZone.classList.toggle('sprint', Math.hypot(state.joy.x, state.joy.y) > 0.85);
+}
+function endJoy() {
+  state.joy.id = null; state.joy.x = 0; state.joy.y = 0;
+  joyKnob.style.transform = 'translate(-50%, -50%)';
+  joyZone.classList.remove('sprint');
+}
+joyZone.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  if (state.joy.id !== null) return;
+  const t = e.changedTouches[0];
+  state.joy.id = t.identifier;
+  updateJoyFromPoint(t.clientX, t.clientY);
+}, { passive: false });
+joyZone.addEventListener('touchmove', e => {
+  e.preventDefault(); e.stopPropagation();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === state.joy.id) updateJoyFromPoint(t.clientX, t.clientY);
+  }
+}, { passive: false });
+joyZone.addEventListener('touchend', e => {
+  e.stopPropagation();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === state.joy.id) endJoy();
+  }
+});
+joyZone.addEventListener('touchcancel', endJoy);
+
+// Обзор свайпом по экрану (мультитач: работает одновременно с джойстиком)
+canvas.addEventListener('touchstart', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  e.preventDefault();
+  audio.init();
+  if (state.lookTouch.id !== null) return;
+  const t = e.changedTouches[0];
+  state.lookTouch.id = t.identifier;
+  state.lookTouch.x = t.clientX;
+  state.lookTouch.y = t.clientY;
+}, { passive: false });
+
+canvas.addEventListener('touchmove', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  e.preventDefault();
+  const sens = 0.0054;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === state.lookTouch.id) {
+      const dx = t.clientX - state.lookTouch.x;
+      const dy = t.clientY - state.lookTouch.y;
+      state.lookTouch.x = t.clientX;
+      state.lookTouch.y = t.clientY;
+      state.player.yaw += dx * sens;
+      state.player.pitch = clamp(state.player.pitch - dy * sens, -1.25, 1.25);
+    }
+  }
+}, { passive: false });
+
+function endLookTouch(e) {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === state.lookTouch.id) {
+      state.lookTouch.id = null;
+    }
+  }
+}
+canvas.addEventListener('touchend', endLookTouch);
+canvas.addEventListener('touchcancel', endLookTouch);
+
+// Мышь и клавиатура (десктоп)
+document.addEventListener('pointerlockchange', () => {
+  state.pointerLocked = (document.pointerLockElement === canvas);
+});
+canvas.addEventListener('mousedown', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  audio.init();
+  if (!state.pointerLocked && !state.touchMode) {
+    state.dragging = true;
+    state.lastMX = e.clientX; state.lastMY = e.clientY;
+    lockPointerSafe();
+  }
+  if (e.button === 0 && state.pointerLocked) triggerScan();
+});
+window.addEventListener('mouseup', () => { state.dragging = false; });
+window.addEventListener('mousemove', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  const sens = 0.0024;
+  if (state.pointerLocked) {
+    state.player.yaw += e.movementX * sens;
+    state.player.pitch = clamp(state.player.pitch - e.movementY * sens, -1.25, 1.25);
+  } else if (state.dragging) {
+    const dx = e.clientX - state.lastMX, dy = e.clientY - state.lastMY;
+    state.lastMX = e.clientX; state.lastMY = e.clientY;
+    state.player.yaw += dx * 0.0045;
+    state.player.pitch = clamp(state.player.pitch - dy * 0.0045, -1.25, 1.25);
+  }
+});
+
+window.addEventListener('keydown', e => {
+  state.keys[e.code] = true;
+  if (['Space','Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+
+  if (state.mode === 'modal') {
+    if (['KeyE','Space','Enter','Escape','KeyJ','Tab'].includes(e.code)) {
+      if ($('log-modal').classList.contains('open')) $('btn-log-close').click();
+      else if ($('journal-modal').classList.contains('open')) $('btn-jr-close').click();
+    }
+    return;
+  }
+  if (state.mode === 'choice') {
+    if (e.code === 'Digit1') triggerEnding('signal');
+    if (e.code === 'Digit2') triggerEnding('purge');
+    if (e.code === 'Digit3' && state.echoes.every(Boolean)) triggerEnding('true');
+    if (e.code === 'Escape') $('btn-choice-back').click();
+    return;
+  }
+  if (e.code === 'KeyM') {
+    const muted = audio.toggleMute(); syncUtilityIcons();
+    queueRadio('СИСТЕМА', muted ? 'Звук выключен.' : 'Звук включён.', false, 2.0);
+    return;
+  }
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+
+  if (e.code === 'KeyE') handleInteract();
+  else if (e.code === 'KeyF') triggerScan();
+  else if (e.code === 'KeyL') { state.flash = state.flash > 0.5 ? 0 : 1; syncUtilityIcons(); }
+  else if (e.code === 'KeyJ' || e.code === 'Tab') openJournal();
+  else if (e.code === 'KeyP' || e.code === 'Escape') {
+    setMode('pause');
+    $('pause-modal').classList.add('open');
+  }
+});
+window.addEventListener('keyup', e => { state.keys[e.code] = false; });
+window.addEventListener('blur', resetTouchInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetTouchInput();
+});
+
+function resize() {
+  const maxDpr = state.touchMode ? 1.5 : 2.0;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+  const w = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  canvas.width = Math.max(1, Math.floor(w * dpr));
+  canvas.height = Math.max(1, Math.floor(h * dpr));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+resize();
+syncUtilityIcons();
+
+// ============================================================
+// 9. ФИЗИКА, КОЛЛИЗИИ И HUD
+// ============================================================
+function resolveCollisions(p) {
+  const pr = 0.65;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      const dx = p.x - c.x, dz = p.z - c.z;
+      const d = Math.hypot(dx, dz);
+      const minD = c.r + pr;
+      if (d < minD) {
+        const nx = d > 0.001 ? dx / d : 1;
+        const nz = d > 0.001 ? dz / d : 0;
+        p.x = c.x + nx * minD;
+        p.z = c.z + nz * minD;
+      }
+    }
+    const cd = Math.hypot(p.x, p.z);
+    if (cd > 52.5) {
+      p.x = (p.x / cd) * 52.5;
+      p.z = (p.z / cd) * 52.5;
+    }
+  }
+}
+
+function updateSimulation(dt) {
+  state.time += dt;
+
+  anomalies.forEach(a => {
+    const t = state.time * a.spd + a.phase;
+    a.x = a.cx + Math.cos(t) * a.rx;
+    a.z = a.cz + Math.sin(t * 1.3) * a.rz;
+    a.y = getTerrainHeight(a.x, a.z) + 1.9 + Math.sin(state.time * 2.1 + a.phase) * 0.35;
+    if (a.calm > 0) a.calm = Math.max(0, a.calm - dt);
+    a.danger = a.calm > 0 ? 0 : Math.pow(Math.max(0, Math.sin(state.time * 1.2 + a.phase)), 2.0);
+  });
+
+  if (state.scanCD > 0) state.scanCD = Math.max(0, state.scanCD - dt);
+  if (state.scanAlpha > 0) {
+    state.scanRadius += dt * 34.0;
+    state.scanAlpha = Math.max(0, state.scanAlpha - dt * 0.55);
+  }
+
+  if (state.radioTimer > 0) {
+    state.radioTimer -= dt;
+    if (state.radioTimer <= 0) nextRadio();
+  }
+
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  if (state.mode === 'play') state.playTime += dt;
+
+  const p = state.player;
+  if (state.keys['ArrowLeft'] || state.keys['KeyQ']) p.yaw -= dt * 2.0;
+  if (state.keys['ArrowRight']) p.yaw += dt * 2.0;
+
+  let fwd = 0, str = 0;
+  if (state.keys['KeyW'] || state.keys['ArrowUp']) fwd += 1;
+  if (state.keys['KeyS'] || state.keys['ArrowDown']) fwd -= 1;
+  if (state.keys['KeyD']) str += 1;
+  if (state.keys['KeyA']) str -= 1;
+
+  const kbMove = (fwd !== 0 || str !== 0);
+  const joyMag = Math.hypot(state.joy.x, state.joy.y);
+  const usingJoy = joyMag > 0.08;
+  if (usingJoy) {
+    fwd += state.joy.y;
+    str += state.joy.x;
+  }
+
+  const sprinting = state.keys['ShiftLeft'] || state.keys['ShiftRight'] || joyMag > 0.85;
+  const joyScale = (!kbMove && usingJoy && !sprinting) ? clamp(joyMag / 0.82, 0.25, 1.0) : 1.0;
+  const speed = (sprinting ? 11.4 : 6.9) * joyScale;
+
+  const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
+  let mx = fx * fwd + rx * str, mz = fz * fwd + rz * str;
+  const ml = Math.hypot(mx, mz);
+  if (ml > 0.01) {
+    mx /= ml; mz /= ml;
+    p.x += mx * speed * dt;
+    p.z += mz * speed * dt;
+    if (p.grounded) {
+      p.bob += dt * (sprinting ? 11.5 : 7.8 * joyScale);
+      audio.stepTimer -= dt;
+      if (audio.stepTimer <= 0) {
+        audio.step(sprinting);
+        audio.stepTimer = sprinting ? 0.34 : 0.50 / Math.max(joyScale, 0.65);
+      }
+    }
+  } else {
+    p.bob = 0;
+  }
+
+  resolveCollisions(p);
+
+  const groundY = getTerrainHeight(p.x, p.z) + 1.75;
+  if ((state.keys['Space'] || state.touchJump) && p.grounded) {
+    p.vy = 6.2; p.grounded = false;
+  }
+  p.vy -= 16.5 * dt;
+  p.y += p.vy * dt;
+  if (p.y <= groundY) { p.y = groundY; p.vy = 0; p.grounded = true; }
+
+  let hit = false;
+  if (state.mode === 'play') {
+    for (let i = 0; i < anomalies.length; i++) {
+      const a = anomalies[i];
+      if (a.calm > 0 || a.danger < 0.35) continue;
+      const d = Math.hypot(p.x - a.x, p.z - a.z);
+      if (d < 4.5) {
+        state.hp -= dt * (18.0 * a.danger);
+        hit = true;
+      }
+    }
+    if (hit) {
+      $('damage-flash').style.opacity = '0.75';
+      state.hurtTimer -= dt;
+      if (state.hurtTimer <= 0) { audio.hurtHum(); state.hurtTimer = 0.55; }
+    } else {
+      $('damage-flash').style.opacity = '0';
+      let nearSafe = Math.hypot(p.x, p.z - 38) < 8;
+      RELAY_DATA.forEach((r, idx) => {
+        if (state.relaysOn[idx] && Math.hypot(p.x - r.tx, p.z - r.tz) < 9) nearSafe = true;
+      });
+      if (nearSafe) state.hp = Math.min(100, state.hp + dt * 22);
+    }
+    if (state.hp <= 0) {
+      state.hp = 100;
+      p.x = 0; p.z = 38; p.y = getTerrainHeight(0, 38) + 1.75; p.vy = 0; p.yaw = 0;
+      queueRadio('СИСТЕМА «ВОРОН-2»', 'Экстренный возврат к капсуле. Все записи и узлы сохранены.', true, 5.2);
+    }
+  }
+
+  state.currentPrompt = null;
+  let bestD = 99;
+  RELAY_DATA.forEach((r, i) => {
+    if (state.relaysOn[i]) return;
+    const d = Math.hypot(p.x - r.tx, p.z - r.tz);
+    if (d < 4.9 && d < bestD) { bestD = d; state.currentPrompt = { type: 'relay', id: i, text: `Включить узел №${i+1} «${r.name}»` }; }
+  });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    const d = Math.hypot(p.x - ec.x, p.z - ec.z);
+    if (d < 4.8 && d < bestD) { bestD = d; state.currentPrompt = { type: 'echo', id: i, text: `Забрать ${ec.name}` }; }
+  });
+  if (!state.endingKey && state.relaysOn.every(Boolean)) {
+    const d = Math.hypot(p.x - 0, p.z - 5.8);
+    if (d < 5.0 && d < bestD) { state.currentPrompt = { type: 'core', text: 'Открыть ядро «МАЯК-7»' }; }
+  }
+
+  if (state.currentPrompt) {
+    promptEl.innerHTML = state.touchMode
+      ? `<kbd>✋</kbd>${state.currentPrompt.text}`
+      : `<kbd>E</kbd>${state.currentPrompt.text}`;
+    promptEl.style.display = 'block';
+    reticleEl.classList.add('active');
+    tbInteract.classList.add('ready');
+    tbIntLbl.textContent = state.currentPrompt.type === 'core' ? 'ЯДРО' : 'ЖМИ!';
+  } else {
+    promptEl.style.display = 'none';
+    reticleEl.classList.remove('active');
+    tbInteract.classList.remove('ready');
+    tbIntLbl.textContent = 'ДЕЙСТВ.';
+  }
+
+  $('bar-hp').style.width = `${clamp(state.hp,0,100)}%`;
+  $('val-hp').textContent = `${Math.round(state.hp)}%`;
+  const scPct = clamp((1 - state.scanCD / 2.1) * 100, 0, 100);
+  $('bar-scan').style.width = `${scPct}%`;
+  const cdActive = state.scanCD > 0.05;
+  $('val-scan').textContent = cdActive ? `${state.scanCD.toFixed(1)}с` : 'ГОТОВ';
+  tbScan.classList.toggle('cd', cdActive);
+  tbScanLbl.textContent = cdActive ? `${state.scanCD.toFixed(1)}с` : 'СКАН';
+
+  updateCompass();
+  drawMinimap();
+}
+
+function updateCompass() {
+  const marks = [{ ang: 0, lbl: 'С', cls: '' }, { ang: Math.PI/2, lbl: 'В', cls: '' },
+                 { ang: Math.PI, lbl: 'Ю', cls: '' }, { ang: -Math.PI/2, lbl: 'З', cls: '' }];
+  const p = state.player;
+  RELAY_DATA.forEach((r, i) => {
+    marks.push({ ang: Math.atan2(r.tx - p.x, -(r.tz - p.z)), lbl: state.relaysOn[i] ? '●' : r.short, cls: state.relaysOn[i] ? 'relay-on' : 'relay-off' });
+  });
+  marks.push({ ang: Math.atan2(0 - p.x, -(0 - p.z)), lbl: '◈', cls: 'beacon' });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    if (Math.hypot(ec.x - p.x, ec.z - p.z) < 28 || state.scanAlpha > 0.15) {
+      marks.push({ ang: Math.atan2(ec.x - p.x, -(ec.z - p.z)), lbl: '✦', cls: 'echo' });
+    }
+  });
+  let html = '<div id="compass-center"></div>';
+  marks.forEach(m => {
+    const diff = wrapAngle(m.ang - p.yaw);
+    if (Math.abs(diff) < 1.32) {
+      const pct = 50 + (diff / 1.32) * 48;
+      html += `<div class="cmp-mark ${m.cls}" style="left:${pct.toFixed(1)}%">${m.lbl}</div>`;
+    }
+  });
+  cmpEl.innerHTML = html;
+}
+
+function drawMinimap() {
+  const c = mmCtx, s = 236, half = s * 0.5, scale = 2.05;
+  c.clearRect(0, 0, s, s);
+  c.save();
+  c.beginPath(); c.arc(half, half, half - 2, 0, Math.PI*2); c.clip();
+  c.fillStyle = 'rgba(6, 16, 26, 0.85)'; c.fillRect(0, 0, s, s);
+
+  c.strokeStyle = 'rgba(90, 185, 205, 0.12)'; c.lineWidth = 1;
+  c.beginPath(); c.arc(half, half, 52 * scale, 0, Math.PI*2); c.stroke();
+  c.beginPath(); c.arc(half, half, 26 * scale, 0, Math.PI*2); c.stroke();
+
+  const p = state.player;
+  const toM = (x, z) => [half + (x - p.x) * scale, half + (z - p.z) * scale];
+
+  const [bx, bz] = toM(0, 0);
+  c.fillStyle = state.relaysOn.every(Boolean) ? '#ffe07d' : '#ffffff';
+  c.beginPath(); c.arc(bx, bz, 6.5, 0, Math.PI*2); c.fill();
+
+  RELAY_DATA.forEach((r, i) => {
+    const [x, z] = toM(r.tx, r.tz);
+    c.fillStyle = state.relaysOn[i] ? '#38e8d8' : '#ffad42';
+    c.beginPath(); c.arc(x, z, 5.5, 0, Math.PI*2); c.fill();
+  });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    if (Math.hypot(ec.x - p.x, ec.z - p.z) < 26 || state.scanAlpha > 0.15) {
+      const [x, z] = toM(ec.x, ec.z);
+      c.fillStyle = '#a78bfa';
+      c.fillRect(x - 3.5, z - 3.5, 7, 7);
+    }
+  });
+  anomalies.forEach(a => {
+    const [x, z] = toM(a.x, a.z);
+    c.fillStyle = a.calm > 0 ? 'rgba(56,232,216,0.55)' : 'rgba(255,90,72,0.75)';
+    c.beginPath(); c.arc(x, z, 4.5, 0, Math.PI*2); c.fill();
+  });
+  c.translate(half, half);
+  c.rotate(p.yaw);
+  c.fillStyle = 'rgba(56, 232, 216, 0.18)';
+  c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 38, -Math.PI*0.5 - 0.52, -Math.PI*0.5 + 0.52); c.closePath(); c.fill();
+  c.fillStyle = '#e8fbff';
+  c.beginPath(); c.moveTo(0, -8
+  // ============================================================
+// 8. УПРАВЛЕНИЕ: СЕНСОР, МЫШЬ И КЛАВИАТУРА
+// ============================================================
+$('btn-start').onclick = () => {
+  audio.init();
+  resetGame();
+  $('title-screen').classList.remove('open');
+  setMode('play');
+  lockPointerSafe();
+  queueRadio('МИРА ТЕН // МАЯК-7', 'Приём... Капсула «Ворон-2», ты слышишь? База погружена в ночь. Подними четыре узла связи по краям кратера, и центральный шпиль откроется.', false, 8.8);
+};
+$('btn-log-close').onclick = () => {
+  $('log-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-jr-close').onclick = () => {
+  $('journal-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-resume').onclick = () => {
+  $('pause-modal').classList.remove('open');
+  setMode(state.endingKey ? 'roam' : 'play');
+  lockPointerSafe();
+};
+$('btn-restart-pause').onclick = () => {
+  $('pause-modal').classList.remove('open');
+  resetGame();
+  setMode('play');
+  lockPointerSafe();
+};
+$('btn-choice-back').onclick = () => {
+  $('choice-modal').classList.remove('open');
+  setMode('play');
+  lockPointerSafe();
+};
+$('ch-signal').onclick = () => triggerEnding('signal');
+$('ch-purge').onclick  = () => triggerEnding('purge');
+$('ch-true').onclick   = () => { if (state.echoes.every(Boolean)) triggerEnding('true'); };
+$('btn-roam').onclick  = () => {
+  $('ending-modal').classList.remove('open');
+  setMode('roam'); updateObjective(); lockPointerSafe();
+};
+$('btn-replay').onclick = () => {
+  $('ending-modal').classList.remove('open');
+  resetGame(); setMode('play'); lockPointerSafe();
+  queueRadio('МИРА ТЕН // МАЯК-7', 'Связь восстановлена. Новый спуск начат.', false, 4.5);
+};
+
+function openJournal() {
+  const list = $('jr-list');
+  $('jr-meta').textContent = `Узлы: ${state.relaysOn.filter(Boolean).length}/4 · Осколки памяти: ${state.echoes.filter(Boolean).length}/4`;
+  if (!state.logs.length) {
+    list.innerHTML = '<p style="color:#95b6c5;">Пока нет записей. Подойдите к любому узлу связи или найдите фиолетовые осколки памяти в кратере.</p>';
+  } else {
+    list.innerHTML = state.logs.map(l =>
+      `<div class="log-card ${l.isEcho ? 'echo' : ''}"><h4>${l.title} — ${l.meta}</h4><p>${l.text}</p></div>`
+    ).join('');
+  }
+  setMode('modal');
+  $('journal-modal').classList.add('open');
+}
+
+// Тап по подсказке взаимодействия
+promptEl.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init(); handleInteract();
+}, { passive: false });
+promptEl.addEventListener('click', () => { audio.init(); handleInteract(); });
+
+// Кнопки верхнего тулбара (touch)
+$('tb-journal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+tbFlash.addEventListener('click', e => {
+  e.stopPropagation();
+  state.flash = state.flash > 0.5 ? 0 : 1;
+  syncUtilityIcons();
+});
+tbMute.addEventListener('click', e => {
+  e.stopPropagation();
+  audio.init(); audio.toggleMute(); syncUtilityIcons();
+});
+$('tb-pause').addEventListener('click', e => {
+  e.stopPropagation();
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  setMode('pause');
+  $('pause-modal').classList.add('open');
+});
+tbFs.addEventListener('click', e => {
+  e.stopPropagation();
+  try {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen?.();
+  } catch (err) {}
+});
+
+// Правый кластер игровых кнопок (мгновенная реакция на touchstart)
+tbScan.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  if (state.mode === 'play' || state.mode === 'roam') triggerScan();
+}, { passive: false });
+tbScan.addEventListener('mousedown', e => { e.stopPropagation(); });
+tbScan.addEventListener('click', e => {
+  e.stopPropagation();
+  if (!state.touchMode && (state.mode === 'play' || state.mode === 'roam')) triggerScan();
+});
+
+const tbJump = $('tb-jump');
+tbJump.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  state.touchJump = true;
+  tryJumpNow();
+}, { passive: false });
+tbJump.addEventListener('touchend', e => { e.stopPropagation(); state.touchJump = false; });
+tbJump.addEventListener('touchcancel', () => { state.touchJump = false; });
+
+tbInteract.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init(); handleInteract();
+}, { passive: false });
+tbInteract.addEventListener('click', e => {
+  e.stopPropagation();
+  if (!state.touchMode) handleInteract();
+});
+
+// Виртуальный джойстик (левый палец)
+function updateJoyFromPoint(clientX, clientY) {
+  const rect = joyZone.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const maxR = rect.width * 0.40;
+  let dx = clientX - cx, dy = clientY - cy;
+  const d = Math.hypot(dx, dy);
+  if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+  state.joy.x = dx / maxR;
+  state.joy.y = -dy / maxR;
+  joyKnob.style.transform = `translate(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px))`;
+  joyZone.classList.toggle('sprint', Math.hypot(state.joy.x, state.joy.y) > 0.85);
+}
+function endJoy() {
+  state.joy.id = null; state.joy.x = 0; state.joy.y = 0;
+  joyKnob.style.transform = 'translate(-50%, -50%)';
+  joyZone.classList.remove('sprint');
+}
+joyZone.addEventListener('touchstart', e => {
+  e.preventDefault(); e.stopPropagation();
+  audio.init();
+  if (state.joy.id !== null) return;
+  const t = e.changedTouches[0];
+  state.joy.id = t.identifier;
+  updateJoyFromPoint(t.clientX, t.clientY);
+}, { passive: false });
+joyZone.addEventListener('touchmove', e => {
+  e.preventDefault(); e.stopPropagation();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === state.joy.id) updateJoyFromPoint(t.clientX, t.clientY);
+  }
+}, { passive: false });
+joyZone.addEventListener('touchend', e => {
+  e.stopPropagation();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === state.joy.id) endJoy();
+  }
+});
+joyZone.addEventListener('touchcancel', endJoy);
+
+// Обзор свайпом по экрану (мультитач: работает одновременно с джойстиком)
+canvas.addEventListener('touchstart', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  e.preventDefault();
+  audio.init();
+  if (state.lookTouch.id !== null) return;
+  const t = e.changedTouches[0];
+  state.lookTouch.id = t.identifier;
+  state.lookTouch.x = t.clientX;
+  state.lookTouch.y = t.clientY;
+}, { passive: false });
+
+canvas.addEventListener('touchmove', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  e.preventDefault();
+  const sens = 0.0054;
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const t = e.changedTouches[i];
+    if (t.identifier === state.lookTouch.id) {
+      const dx = t.clientX - state.lookTouch.x;
+      const dy = t.clientY - state.lookTouch.y;
+      state.lookTouch.x = t.clientX;
+      state.lookTouch.y = t.clientY;
+      state.player.yaw += dx * sens;
+      state.player.pitch = clamp(state.player.pitch - dy * sens, -1.25, 1.25);
+    }
+  }
+}, { passive: false });
+
+function endLookTouch(e) {
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    if (e.changedTouches[i].identifier === state.lookTouch.id) {
+      state.lookTouch.id = null;
+    }
+  }
+}
+canvas.addEventListener('touchend', endLookTouch);
+canvas.addEventListener('touchcancel', endLookTouch);
+
+// Мышь и клавиатура (десктоп)
+document.addEventListener('pointerlockchange', () => {
+  state.pointerLocked = (document.pointerLockElement === canvas);
+});
+canvas.addEventListener('mousedown', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  audio.init();
+  if (!state.pointerLocked && !state.touchMode) {
+    state.dragging = true;
+    state.lastMX = e.clientX; state.lastMY = e.clientY;
+    lockPointerSafe();
+  }
+  if (e.button === 0 && state.pointerLocked) triggerScan();
+});
+window.addEventListener('mouseup', () => { state.dragging = false; });
+window.addEventListener('mousemove', e => {
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  const sens = 0.0024;
+  if (state.pointerLocked) {
+    state.player.yaw += e.movementX * sens;
+    state.player.pitch = clamp(state.player.pitch - e.movementY * sens, -1.25, 1.25);
+  } else if (state.dragging) {
+    const dx = e.clientX - state.lastMX, dy = e.clientY - state.lastMY;
+    state.lastMX = e.clientX; state.lastMY = e.clientY;
+    state.player.yaw += dx * 0.0045;
+    state.player.pitch = clamp(state.player.pitch - dy * 0.0045, -1.25, 1.25);
+  }
+});
+
+window.addEventListener('keydown', e => {
+  state.keys[e.code] = true;
+  if (['Space','Tab','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+
+  if (state.mode === 'modal') {
+    if (['KeyE','Space','Enter','Escape','KeyJ','Tab'].includes(e.code)) {
+      if ($('log-modal').classList.contains('open')) $('btn-log-close').click();
+      else if ($('journal-modal').classList.contains('open')) $('btn-jr-close').click();
+    }
+    return;
+  }
+  if (state.mode === 'choice') {
+    if (e.code === 'Digit1') triggerEnding('signal');
+    if (e.code === 'Digit2') triggerEnding('purge');
+    if (e.code === 'Digit3' && state.echoes.every(Boolean)) triggerEnding('true');
+    if (e.code === 'Escape') $('btn-choice-back').click();
+    return;
+  }
+  if (e.code === 'KeyM') {
+    const muted = audio.toggleMute(); syncUtilityIcons();
+    queueRadio('СИСТЕМА', muted ? 'Звук выключен.' : 'Звук включён.', false, 2.0);
+    return;
+  }
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+
+  if (e.code === 'KeyE') handleInteract();
+  else if (e.code === 'KeyF') triggerScan();
+  else if (e.code === 'KeyL') { state.flash = state.flash > 0.5 ? 0 : 1; syncUtilityIcons(); }
+  else if (e.code === 'KeyJ' || e.code === 'Tab') openJournal();
+  else if (e.code === 'KeyP' || e.code === 'Escape') {
+    setMode('pause');
+    $('pause-modal').classList.add('open');
+  }
+});
+window.addEventListener('keyup', e => { state.keys[e.code] = false; });
+window.addEventListener('blur', resetTouchInput);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetTouchInput();
+});
+
+function resize() {
+  const maxDpr = state.touchMode ? 1.5 : 2.0;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+  const w = window.visualViewport ? window.visualViewport.width : window.innerWidth;
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  canvas.width = Math.max(1, Math.floor(w * dpr));
+  canvas.height = Math.max(1, Math.floor(h * dpr));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 120));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
+resize();
+syncUtilityIcons();
+
+// ============================================================
+// 9. ФИЗИКА, КОЛЛИЗИИ И HUD
+// ============================================================
+function resolveCollisions(p) {
+  const pr = 0.65;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      const dx = p.x - c.x, dz = p.z - c.z;
+      const d = Math.hypot(dx, dz);
+      const minD = c.r + pr;
+      if (d < minD) {
+        const nx = d > 0.001 ? dx / d : 1;
+        const nz = d > 0.001 ? dz / d : 0;
+        p.x = c.x + nx * minD;
+        p.z = c.z + nz * minD;
+      }
+    }
+    const cd = Math.hypot(p.x, p.z);
+    if (cd > 52.5) {
+      p.x = (p.x / cd) * 52.5;
+      p.z = (p.z / cd) * 52.5;
+    }
+  }
+}
+
+function updateSimulation(dt) {
+  state.time += dt;
+
+  anomalies.forEach(a => {
+    const t = state.time * a.spd + a.phase;
+    a.x = a.cx + Math.cos(t) * a.rx;
+    a.z = a.cz + Math.sin(t * 1.3) * a.rz;
+    a.y = getTerrainHeight(a.x, a.z) + 1.9 + Math.sin(state.time * 2.1 + a.phase) * 0.35;
+    if (a.calm > 0) a.calm = Math.max(0, a.calm - dt);
+    a.danger = a.calm > 0 ? 0 : Math.pow(Math.max(0, Math.sin(state.time * 1.2 + a.phase)), 2.0);
+  });
+
+  if (state.scanCD > 0) state.scanCD = Math.max(0, state.scanCD - dt);
+  if (state.scanAlpha > 0) {
+    state.scanRadius += dt * 34.0;
+    state.scanAlpha = Math.max(0, state.scanAlpha - dt * 0.55);
+  }
+
+  if (state.radioTimer > 0) {
+    state.radioTimer -= dt;
+    if (state.radioTimer <= 0) nextRadio();
+  }
+
+  if (state.mode !== 'play' && state.mode !== 'roam') return;
+  if (state.mode === 'play') state.playTime += dt;
+
+  const p = state.player;
+  if (state.keys['ArrowLeft'] || state.keys['KeyQ']) p.yaw -= dt * 2.0;
+  if (state.keys['ArrowRight']) p.yaw += dt * 2.0;
+
+  let fwd = 0, str = 0;
+  if (state.keys['KeyW'] || state.keys['ArrowUp']) fwd += 1;
+  if (state.keys['KeyS'] || state.keys['ArrowDown']) fwd -= 1;
+  if (state.keys['KeyD']) str += 1;
+  if (state.keys['KeyA']) str -= 1;
+
+  const kbMove = (fwd !== 0 || str !== 0);
+  const joyMag = Math.hypot(state.joy.x, state.joy.y);
+  const usingJoy = joyMag > 0.08;
+  if (usingJoy) {
+    fwd += state.joy.y;
+    str += state.joy.x;
+  }
+
+  const sprinting = state.keys['ShiftLeft'] || state.keys['ShiftRight'] || joyMag > 0.85;
+  const joyScale = (!kbMove && usingJoy && !sprinting) ? clamp(joyMag / 0.82, 0.25, 1.0) : 1.0;
+  const speed = (sprinting ? 11.4 : 6.9) * joyScale;
+
+  const fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+  const rx = Math.cos(p.yaw), rz = Math.sin(p.yaw);
+  let mx = fx * fwd + rx * str, mz = fz * fwd + rz * str;
+  const ml = Math.hypot(mx, mz);
+  if (ml > 0.01) {
+    mx /= ml; mz /= ml;
+    p.x += mx * speed * dt;
+    p.z += mz * speed * dt;
+    if (p.grounded) {
+      p.bob += dt * (sprinting ? 11.5 : 7.8 * joyScale);
+      audio.stepTimer -= dt;
+      if (audio.stepTimer <= 0) {
+        audio.step(sprinting);
+        audio.stepTimer = sprinting ? 0.34 : 0.50 / Math.max(joyScale, 0.65);
+      }
+    }
+  } else {
+    p.bob = 0;
+  }
+
+  resolveCollisions(p);
+
+  const groundY = getTerrainHeight(p.x, p.z) + 1.75;
+  if ((state.keys['Space'] || state.touchJump) && p.grounded) {
+    p.vy = 6.2; p.grounded = false;
+  }
+  p.vy -= 16.5 * dt;
+  p.y += p.vy * dt;
+  if (p.y <= groundY) { p.y = groundY; p.vy = 0; p.grounded = true; }
+
+  let hit = false;
+  if (state.mode === 'play') {
+    for (let i = 0; i < anomalies.length; i++) {
+      const a = anomalies[i];
+      if (a.calm > 0 || a.danger < 0.35) continue;
+      const d = Math.hypot(p.x - a.x, p.z - a.z);
+      if (d < 4.5) {
+        state.hp -= dt * (18.0 * a.danger);
+        hit = true;
+      }
+    }
+    if (hit) {
+      $('damage-flash').style.opacity = '0.75';
+      state.hurtTimer -= dt;
+      if (state.hurtTimer <= 0) { audio.hurtHum(); state.hurtTimer = 0.55; }
+    } else {
+      $('damage-flash').style.opacity = '0';
+      let nearSafe = Math.hypot(p.x, p.z - 38) < 8;
+      RELAY_DATA.forEach((r, idx) => {
+        if (state.relaysOn[idx] && Math.hypot(p.x - r.tx, p.z - r.tz) < 9) nearSafe = true;
+      });
+      if (nearSafe) state.hp = Math.min(100, state.hp + dt * 22);
+    }
+    if (state.hp <= 0) {
+      state.hp = 100;
+      p.x = 0; p.z = 38; p.y = getTerrainHeight(0, 38) + 1.75; p.vy = 0; p.yaw = 0;
+      queueRadio('СИСТЕМА «ВОРОН-2»', 'Экстренный возврат к капсуле. Все записи и узлы сохранены.', true, 5.2);
+    }
+  }
+
+  state.currentPrompt = null;
+  let bestD = 99;
+  RELAY_DATA.forEach((r, i) => {
+    if (state.relaysOn[i]) return;
+    const d = Math.hypot(p.x - r.tx, p.z - r.tz);
+    if (d < 4.9 && d < bestD) { bestD = d; state.currentPrompt = { type: 'relay', id: i, text: `Включить узел №${i+1} «${r.name}»` }; }
+  });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    const d = Math.hypot(p.x - ec.x, p.z - ec.z);
+    if (d < 4.8 && d < bestD) { bestD = d; state.currentPrompt = { type: 'echo', id: i, text: `Забрать ${ec.name}` }; }
+  });
+  if (!state.endingKey && state.relaysOn.every(Boolean)) {
+    const d = Math.hypot(p.x - 0, p.z - 5.8);
+    if (d < 5.0 && d < bestD) { state.currentPrompt = { type: 'core', text: 'Открыть ядро «МАЯК-7»' }; }
+  }
+
+  if (state.currentPrompt) {
+    promptEl.innerHTML = state.touchMode
+      ? `<kbd>✋</kbd>${state.currentPrompt.text}`
+      : `<kbd>E</kbd>${state.currentPrompt.text}`;
+    promptEl.style.display = 'block';
+    reticleEl.classList.add('active');
+    tbInteract.classList.add('ready');
+    tbIntLbl.textContent = state.currentPrompt.type === 'core' ? 'ЯДРО' : 'ЖМИ!';
+  } else {
+    promptEl.style.display = 'none';
+    reticleEl.classList.remove('active');
+    tbInteract.classList.remove('ready');
+    tbIntLbl.textContent = 'ДЕЙСТВ.';
+  }
+
+  $('bar-hp').style.width = `${clamp(state.hp,0,100)}%`;
+  $('val-hp').textContent = `${Math.round(state.hp)}%`;
+  const scPct = clamp((1 - state.scanCD / 2.1) * 100, 0, 100);
+  $('bar-scan').style.width = `${scPct}%`;
+  const cdActive = state.scanCD > 0.05;
+  $('val-scan').textContent = cdActive ? `${state.scanCD.toFixed(1)}с` : 'ГОТОВ';
+  tbScan.classList.toggle('cd', cdActive);
+  tbScanLbl.textContent = cdActive ? `${state.scanCD.toFixed(1)}с` : 'СКАН';
+
+  updateCompass();
+  drawMinimap();
+}
+
+function updateCompass() {
+  const marks = [{ ang: 0, lbl: 'С', cls: '' }, { ang: Math.PI/2, lbl: 'В', cls: '' },
+                 { ang: Math.PI, lbl: 'Ю', cls: '' }, { ang: -Math.PI/2, lbl: 'З', cls: '' }];
+  const p = state.player;
+  RELAY_DATA.forEach((r, i) => {
+    marks.push({ ang: Math.atan2(r.tx - p.x, -(r.tz - p.z)), lbl: state.relaysOn[i] ? '●' : r.short, cls: state.relaysOn[i] ? 'relay-on' : 'relay-off' });
+  });
+  marks.push({ ang: Math.atan2(0 - p.x, -(0 - p.z)), lbl: '◈', cls: 'beacon' });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    if (Math.hypot(ec.x - p.x, ec.z - p.z) < 28 || state.scanAlpha > 0.15) {
+      marks.push({ ang: Math.atan2(ec.x - p.x, -(ec.z - p.z)), lbl: '✦', cls: 'echo' });
+    }
+  });
+  let html = '<div id="compass-center"></div>';
+  marks.forEach(m => {
+    const diff = wrapAngle(m.ang - p.yaw);
+    if (Math.abs(diff) < 1.32) {
+      const pct = 50 + (diff / 1.32) * 48;
+      html += `<div class="cmp-mark ${m.cls}" style="left:${pct.toFixed(1)}%">${m.lbl}</div>`;
+    }
+  });
+  cmpEl.innerHTML = html;
+}
+
+function drawMinimap() {
+  const c = mmCtx, s = 236, half = s * 0.5, scale = 2.05;
+  c.clearRect(0, 0, s, s);
+  c.save();
+  c.beginPath(); c.arc(half, half, half - 2, 0, Math.PI*2); c.clip();
+  c.fillStyle = 'rgba(6, 16, 26, 0.85)'; c.fillRect(0, 0, s, s);
+
+  c.strokeStyle = 'rgba(90, 185, 205, 0.12)'; c.lineWidth = 1;
+  c.beginPath(); c.arc(half, half, 52 * scale, 0, Math.PI*2); c.stroke();
+  c.beginPath(); c.arc(half, half, 26 * scale, 0, Math.PI*2); c.stroke();
+
+  const p = state.player;
+  const toM = (x, z) => [half + (x - p.x) * scale, half + (z - p.z) * scale];
+
+  const [bx, bz] = toM(0, 0);
+  c.fillStyle = state.relaysOn.every(Boolean) ? '#ffe07d' : '#ffffff';
+  c.beginPath(); c.arc(bx, bz, 6.5, 0, Math.PI*2); c.fill();
+
+  RELAY_DATA.forEach((r, i) => {
+    const [x, z] = toM(r.tx, r.tz);
+    c.fillStyle = state.relaysOn[i] ? '#38e8d8' : '#ffad42';
+    c.beginPath(); c.arc(x, z, 5.5, 0, Math.PI*2); c.fill();
+  });
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    if (Math.hypot(ec.x - p.x, ec.z - p.z) < 26 || state.scanAlpha > 0.15) {
+      const [x, z] = toM(ec.x, ec.z);
+      c.fillStyle = '#a78bfa';
+      c.fillRect(x - 3.5, z - 3.5, 7, 7);
+    }
+  });
+  anomalies.forEach(a => {
+    const [x, z] = toM(a.x, a.z);
+    c.fillStyle = a.calm > 0 ? 'rgba(56,232,216,0.55)' : 'rgba(255,90,72,0.75)';
+    c.beginPath(); c.arc(x, z, 4.5, 0, Math.PI*2); c.fill();
+  });
+  c.translate(half, half);
+  c.rotate(p.yaw);
+  c.fillStyle = 'rgba(56, 232, 216, 0.18)';
+  c.beginPath(); c.moveTo(0, 0); c.arc(0, 0, 38, -Math.PI*0.5 - 0.52, -Math.PI*0.5 + 0.52); c.closePath(); c.fill();
+  c.fillStyle = '#e8fbff';
+  c.beginPath(); c.moveTo(0, -8
+  // ============================================================
+// 10. РЕНДЕРИНГ СЦЕНЫ
+// ============================================================
+const uWorld = {};
+['uProj','uView','uModel','uTex','uColor','uEmissive','uCamPos','uCamDir','uFlash',
+ 'uFogColor','uFogDensity','uSkyTint','uGroundTint','uSunDir','uSunCol',
+ 'uLightPos','uLightCol','uLightRad','uScanOrigin','uScanRadius','uScanAlpha','uRough'
+].forEach(n => uWorld[n] = gl.getUniformLocation(progWorld, n));
+const aWorldPos = gl.getAttribLocation(progWorld, 'aPos');
+const aWorldNrm = gl.getAttribLocation(progWorld, 'aNorm');
+const aWorldUV  = gl.getAttribLocation(progWorld, 'aUV');
+
+const uUnlit = {};
+['uProj','uView','uModel','uColor','uCamPos','uFogColor','uFogDensity','uMode','uTime']
+  .forEach(n => uUnlit[n] = gl.getUniformLocation(progUnlit, n));
+const aUnlitPos = gl.getAttribLocation(progUnlit, 'aPos');
+const aUnlitUV  = gl.getAttribLocation(progUnlit, 'aUV');
+
+const uSkyProj = gl.getUniformLocation(progSky, 'uProj');
+const uSkyView = gl.getUniformLocation(progSky, 'uView');
+const uSkyTop  = gl.getUniformLocation(progSky, 'uSkyTop');
+const uSkyHor  = gl.getUniformLocation(progSky, 'uSkyHor');
+const aSkyPos  = gl.getAttribLocation(progSky, 'aPos');
+
+const uPts = {};
+['uProj','uView','uSize','uCamPos','uSkyMode','uColor'].forEach(n => uPts[n] = gl.getUniformLocation(progPts, n));
+const aPtsPos = gl.getAttribLocation(progPts, 'aPos');
+
+function bindWorldMesh(mesh) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+  gl.enableVertexAttribArray(aWorldPos);
+  gl.vertexAttribPointer(aWorldPos, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(aWorldNrm);
+  gl.vertexAttribPointer(aWorldNrm, 3, gl.FLOAT, false, 32, 12);
+  gl.enableVertexAttribArray(aWorldUV);
+  gl.vertexAttribPointer(aWorldUV, 2, gl.FLOAT, false, 32, 24);
+}
+function bindUnlitMesh(mesh) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+  gl.enableVertexAttribArray(aUnlitPos);
+  gl.vertexAttribPointer(aUnlitPos, 3, gl.FLOAT, false, 32, 0);
+  gl.enableVertexAttribArray(aUnlitUV);
+  gl.vertexAttribPointer(aUnlitUV, 2, gl.FLOAT, false, 32, 24);
+}
+function disableAttrs() {
+  for (let i = 0; i < 3; i++) gl.disableVertexAttribArray(i);
+}
+
+const lightPosFlat = new Float32Array(18);
+const lightColFlat = new Float32Array(18);
+const lightRadFlat = new Float32Array(6);
+
+function renderScene(dt) {
+  const aspect = canvas.width / Math.max(canvas.height, 1);
+  // В портретной ориентации телефона автоматически расширяем вертикальный угол обзора
+  const fov = aspect < 1.0 ? clamp(1.12 + (1.0 - aspect) * 0.58, 1.12, 1.48) : 1.12;
+  const proj = mat4Perspective(fov, aspect, 0.25, 220);
+
+  let eye, dir, up = [0, 1, 0];
+  if (state.mode === 'title' || state.mode === 'ending') {
+    const rad = state.mode === 'ending' ? 32 : 38;
+    const ang = state.time * (state.mode === 'ending' ? 0.14 : 0.085) + 0.35;
+    eye = [Math.sin(ang) * rad, 11.5 + Math.sin(state.time * 0.25) * 1.8, Math.cos(ang) * rad];
+    const dx = -eye[0], dy = 7.5 - eye[1], dz = -eye[2];
+    const dl = Math.hypot(dx,dy,dz)||1;
+    dir = [dx/dl, dy/dl, dz/dl];
+  } else {
+    const p = state.player;
+    const bobY = p.grounded ? Math.sin(p.bob) * 0.055 : 0;
+    eye = [p.x, p.y + bobY, p.z];
+    const cp = Math.cos(p.pitch);
+    dir = [Math.sin(p.yaw)*cp, Math.sin(p.pitch), -Math.cos(p.yaw)*cp];
+  }
+  const view = mat4LookAt(eye, [eye[0]+dir[0], eye[1]+dir[1], eye[2]+dir[2]], up);
+
+  const rCount = state.relaysOn.filter(Boolean).length;
+  const progT = rCount / 4;
+  let skyTop = [lerp(0.02, 0.03, progT), lerp(0.05, 0.11, progT), lerp(0.11, 0.20, progT)];
+  let skyHor = [lerp(0.08, 0.13, progT), lerp(0.17, 0.34, progT), lerp(0.25, 0.38, progT)];
+  let fogCol = [lerp(0.06, 0.09, progT), lerp(0.13, 0.24, progT), lerp(0.19, 0.28, progT)];
+  if (state.endingKey) {
+    const end = ENDINGS[state.endingKey];
+    skyTop = end.skyTop; skyHor = end.skyHor; fogCol = end.fog;
+  }
+
+  gl.disable(gl.CULL_FACE);
+  gl.clearColor(fogCol[0], fogCol[1], fogCol[2], 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  // 1) Небо
+  gl.depthMask(false);
+  gl.disable(gl.DEPTH_TEST);
+  disableAttrs();
+  gl.useProgram(progSky);
+  gl.uniformMatrix4fv(uSkyProj, false, proj);
+  gl.uniformMatrix4fv(uSkyView, false, view);
+  gl.uniform3fv(uSkyTop, skyTop);
+  gl.uniform3fv(uSkyHor, skyHor);
+  gl.bindBuffer(gl.ARRAY_BUFFER, meshSphere.vbo);
+  gl.enableVertexAttribArray(aSkyPos);
+  gl.vertexAttribPointer(aSkyPos, 3, gl.FLOAT, false, 32, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, meshSphere.count);
+
+  // 2) Звёзды
+  disableAttrs();
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.useProgram(progPts);
+  gl.uniformMatrix4fv(uPts.uProj, false, proj);
+  gl.uniformMatrix4fv(uPts.uView, false, view);
+  gl.uniform1f(uPts.uSkyMode, 1.0);
+  gl.uniform1f(uPts.uSize, 2.2);
+  gl.uniform4f(uPts.uColor, 0.88, 0.94, 1.0, 0.82);
+  gl.bindBuffer(gl.ARRAY_BUFFER, starVBO);
+  gl.enableVertexAttribArray(aPtsPos);
+  gl.vertexAttribPointer(aPtsPos, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, 700);
+
+  // 3) Газовый гигант, кольца и полярное сияние
+  disableAttrs();
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(progUnlit);
+  gl.uniformMatrix4fv(uUnlit.uProj, false, proj);
+  gl.uniformMatrix4fv(uUnlit.uView, false, view);
+  gl.uniform3fv(uUnlit.uCamPos, eye);
+  gl.uniform3fv(uUnlit.uFogColor, fogCol);
+  gl.uniform1f(uUnlit.uFogDensity, 0.0);
+  gl.uniform1f(uUnlit.uTime, state.time);
+
+  bindUnlitMesh(meshSphere);
+  gl.uniform1f(uUnlit.uMode, 2.0);
+  gl.uniform4f(uUnlit.uColor, 1,1,1,1);
+  gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(-12, 46, -125, 0.15, state.time*0.008, 0.28, 22));
+  gl.drawArrays(gl.TRIANGLES, 0, meshSphere.count);
+
+  bindUnlitMesh(meshRing);
+  gl.uniform1f(uUnlit.uMode, 3.0);
+  gl.uniform4f(uUnlit.uColor, 0.9, 0.9, 0.95, 0.82);
+  gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(-12, 46, -125, 0.34, state.time*0.008, 0.36, 22));
+  gl.drawArrays(gl.TRIANGLES, 0, meshRing.count);
+
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  bindUnlitMesh(meshAurora);
+  gl.uniform1f(uUnlit.uMode, 1.0);
+  gl.uniform4f(uUnlit.uColor, 0.4, 1.0, 0.85, 0.16 + progT * 0.26);
+  gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(0, 0, 0));
+  gl.drawArrays(gl.TRIANGLES, 0, meshAurora.count);
+
+  // 4) Твёрдый 3D-мир
+  disableAttrs();
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthMask(true);
+  gl.useProgram(progWorld);
+  gl.uniformMatrix4fv(uWorld.uProj, false, proj);
+  gl.uniformMatrix4fv(uWorld.uView, false, view);
+  gl.uniform3fv(uWorld.uCamPos, eye);
+  gl.uniform3fv(uWorld.uCamDir, dir);
+  gl.uniform1f(uWorld.uFlash, state.mode === 'title' ? 0.0 : state.flash);
+  gl.uniform3fv(uWorld.uFogColor, fogCol);
+  gl.uniform1f(uWorld.uFogDensity, 0.0145);
+  gl.uniform3f(uWorld.uSkyTint, 0.30 + progT*0.12, 0.48 + progT*0.16, 0.62 + progT*0.14);
+  gl.uniform3f(uWorld.uGroundTint, 0.11, 0.15, 0.21);
+  gl.uniform3f(uWorld.uSunDir, -0.18, 0.62, -0.76);
+  gl.uniform3f(uWorld.uSunCol, 0.48, 0.68, 0.82);
+  gl.uniform3fv(uWorld.uScanOrigin, state.scanOrigin);
+  gl.uniform1f(uWorld.uScanRadius, state.scanRadius);
+  gl.uniform1f(uWorld.uScanAlpha, state.scanAlpha);
+  gl.uniform1i(uWorld.uTex, 0);
+
+  const coreOn = state.relaysOn.every(Boolean);
+  lightPosFlat[0]=0; lightPosFlat[1]=cy0+13.8; lightPosFlat[2]=0;
+  if (state.endingKey === 'purge') {
+    lightColFlat[0]=1.4; lightColFlat[1]=0.28; lightColFlat[2]=0.22; lightRadFlat[0]=36;
+  } else if (state.endingKey === 'true' || coreOn) {
+    lightColFlat[0]=0.85; lightColFlat[1]=1.25; lightColFlat[2]=1.05; lightRadFlat[0]=44;
+  } else {
+    const p = 0.7 + 0.3*Math.sin(state.time*2.0);
+    lightColFlat[0]=0.22*p; lightColFlat[1]=0.78*p; lightColFlat[2]=0.82*p; lightRadFlat[0]=32;
+  }
+  RELAY_DATA.forEach((r, i) => {
+    const idx = i + 1;
+    lightPosFlat[idx*3] = r.tx; lightPosFlat[idx*3+1] = getTerrainHeight(r.tx,r.tz)+5.5; lightPosFlat[idx*3+2] = r.tz;
+    if (state.relaysOn[i]) {
+      lightColFlat[idx*3]=0.22; lightColFlat[idx*3+1]=1.25; lightColFlat[idx*3+2]=1.15; lightRadFlat[idx]=28;
+    } else {
+      const blink = 0.5 + 0.5*Math.sin(state.time*3.2 + i*1.7);
+      lightColFlat[idx*3]=1.25*blink; lightColFlat[idx*3+1]=0.52*blink; lightColFlat[idx*3+2]=0.14*blink; lightRadFlat[idx]=20;
+    }
+  });
+  let nearA = anomalies[0], nearD = 999;
+  anomalies.forEach(a => {
+    const d = Math.hypot(a.x - eye[0], a.z - eye[2]);
+    if (d < nearD) { nearD = d; nearA = a; }
+  });
+  lightPosFlat[15]=nearA.x; lightPosFlat[16]=nearA.y; lightPosFlat[17]=nearA.z;
+  if (nearA.calm > 0) {
+    lightColFlat[15]=0.2; lightColFlat[16]=1.0; lightColFlat[17]=0.95;
+  } else {
+    lightColFlat[15]=1.2; lightColFlat[16]=0.35 + nearA.danger*0.1; lightColFlat[17]=0.22;
+  }
+  lightRadFlat[5] = 15;
+
+  gl.uniform3fv(uWorld.uLightPos, lightPosFlat);
+  gl.uniform3fv(uWorld.uLightCol, lightColFlat);
+  gl.uniform1fv(uWorld.uLightRad, lightRadFlat);
+
+  const drawSolid = (mesh, tex, col, em, rough, model) => {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform3fv(uWorld.uColor, col);
+    gl.uniform3fv(uWorld.uEmissive, em);
+    gl.uniform1f(uWorld.uRough, rough);
+    gl.uniformMatrix4fv(uWorld.uModel, false, model);
+    bindWorldMesh(mesh);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+  };
+
+  const idM = mat4Model(0,0,0);
+  drawSolid(meshGround, texGround, [0.92, 0.98, 1.05], [0,0,0], 0.92, idM);
+  drawSolid(meshMetal,  texMetal,  [0.86, 0.92, 0.97], [0,0,0], 0.45, idM);
+  drawSolid(meshDark,   texMetal,  [0.34, 0.40, 0.46], [0,0,0], 0.62, idM);
+  drawSolid(meshRock,   texRock,   [0.62, 0.72, 0.80], [0,0,0], 0.95, idM);
+
+  gl.bindTexture(gl.TEXTURE_2D, texWhite);
+  bindWorldMesh(meshCube);
+  pylonPositions.forEach((py, i) => {
+    const glow = 0.55 + 0.45*Math.sin(state.time*2.5 + i*0.7);
+    const col = rCount >= 3 ? [0.18*glow, 0.95*glow, 0.88*glow] : [1.0*glow, 0.64*glow, 0.22*glow];
+    gl.uniform3fv(uWorld.uColor, col);
+    gl.uniform3fv(uWorld.uEmissive, col);
+    gl.uniformMatrix4fv(uWorld.uModel, false, mat4Model(py.x, py.y, py.z, 0, 0, 0, 0.22));
+    gl.drawArrays(gl.TRIANGLES, 0, meshCube.count);
+  });
+
+  RELAY_DATA.forEach((r, i) => {
+    const my = getTerrainHeight(r.tx, r.tz);
+    const c = state.relaysOn[i] ? [0.22, 1.0, 0.92] : [1.0, 0.48, 0.14];
+    gl.uniform3fv(uWorld.uColor, c);
+    gl.uniform3fv(uWorld.uEmissive, c);
+    gl.uniformMatrix4fv(uWorld.uModel, false, mat4Model(r.tx, my + 9.75, r.tz, 0, state.time, 0, 0.62));
+    gl.drawArrays(gl.TRIANGLES, 0, meshCube.count);
+    gl.uniformMatrix4fv(uWorld.uModel, false, mat4Model(r.tx, my + 1.5, r.tz, 0, 0, 0, 0.42));
+    gl.drawArrays(gl.TRIANGLES, 0, meshCube.count);
+  });
+
+  const spireCol = state.endingKey === 'purge' ? [1.0, 0.25, 0.18]
+                 : coreOn ? [0.95, 0.98, 0.65]
+                 : [0.22, 0.92, 0.90];
+  bindWorldMesh(meshOcta);
+  gl.uniform3fv(uWorld.uColor, spireCol);
+  gl.uniform3fv(uWorld.uEmissive, spireCol);
+  gl.uniformMatrix4fv(uWorld.uModel, false, mat4Model(0, cy0 + 13.8 + Math.sin(state.time*1.3)*0.5, 0, 0, state.time*0.7, 0, 2.3));
+  gl.drawArrays(gl.TRIANGLES, 0, meshOcta.count);
+
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    const ey = getTerrainHeight(ec.x, ec.z) + 1.7 + Math.sin(state.time*2.2 + i)*0.32;
+    gl.uniform3f(uWorld.uColor, 0.72, 0.48, 1.0);
+    gl.uniform3f(uWorld.uEmissive, 0.65, 0.40, 1.0);
+    gl.uniformMatrix4fv(uWorld.uModel, false, mat4Model(ec.x, ey, ec.z, 0.25, state.time*1.5 + i, 0.15, 0.92));
+    gl.drawArrays(gl.TRIANGLES, 0, meshOcta.count);
+  });
+
+  // 5) Прозрачные/светящиеся объекты
+  disableAttrs();
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  gl.depthMask(false);
+  gl.useProgram(progUnlit);
+  gl.uniformMatrix4fv(uUnlit.uProj, false, proj);
+  gl.uniformMatrix4fv(uUnlit.uView, false, view);
+  gl.uniform3fv(uUnlit.uCamPos, eye);
+  gl.uniform3fv(uUnlit.uFogColor, fogCol);
+  gl.uniform1f(uUnlit.uFogDensity, 0.012);
+  gl.uniform1f(uUnlit.uMode, 0.0);
+
+  bindUnlitMesh(meshDome);
+  const dy = getTerrainHeight(RELAY_DATA[1].x, RELAY_DATA[1].z) + 1.05;
+  gl.uniform4f(uUnlit.uColor, 0.18, state.relaysOn[1] ? 0.85 : 0.45, state.relaysOn[1] ? 0.78 : 0.58, 0.26);
+  gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(RELAY_DATA[1].x, dy, RELAY_DATA[1].z));
+  gl.drawArrays(gl.TRIANGLES, 0, meshDome.count);
+
+  RELAY_DATA.forEach((r, i) => {
+    if (!state.relaysOn[i]) return;
+    bindUnlitMesh(relayBeams[i]);
+    gl.uniform4f(uUnlit.uColor, 0.22, 0.95, 0.92, 0.42 + 0.14*Math.sin(state.time*4+i));
+    gl.uniformMatrix4fv(uUnlit.uModel, false, idM);
+    gl.drawArrays(gl.TRIANGLES, 0, relayBeams[i].count);
+  });
+
+  if (coreOn && state.endingKey !== 'purge') {
+    bindUnlitMesh(meshSkyBeam);
+    const bc = state.endingKey === 'true' ? [1.0, 0.86, 0.42, 0.36]
+             : state.endingKey === 'signal' ? [0.25, 0.98, 0.80, 0.38]
+             : [0.35, 0.92, 0.96, 0.22];
+    gl.uniform4f(uUnlit.uColor, bc[0], bc[1], bc[2], bc[3]);
+    gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(0, cy0 + 13.5, 0));
+    gl.drawArrays(gl.TRIANGLES, 0, meshSkyBeam.count);
+  }
+
+  bindUnlitMesh(meshSphere);
+  anomalies.forEach(a => {
+    const sc = a.calm > 0 ? 0.95 : 1.0 + a.danger * 0.65;
+    if (a.calm > 0) gl.uniform4f(uUnlit.uColor, 0.20, 0.92, 0.90, 0.36);
+    else gl.uniform4f(uUnlit.uColor, 1.0, 0.32 + (1-a.danger)*0.25, 0.18, 0.32 + a.danger*0.36);
+    gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(a.x, a.y, a.z, 0, 0, 0, sc));
+    gl.drawArrays(gl.TRIANGLES, 0, meshSphere.count);
+    gl.uniform4f(uUnlit.uColor, a.calm>0 ? 0.2:1.0, a.calm>0 ? 0.85:0.45, a.calm>0 ? 0.9:0.2, 0.14);
+    gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(a.x, a.y, a.z, 0, 0, 0, sc * 1.9));
+    gl.drawArrays(gl.TRIANGLES, 0, meshSphere.count);
+  });
+
+  ECHO_DATA.forEach((ec, i) => {
+    if (state.echoes[i]) return;
+    const ey = getTerrainHeight(ec.x, ec.z) + 1.7 + Math.sin(state.time*2.2 + i)*0.32;
+    gl.uniform4f(uUnlit.uColor, 0.65, 0.45, 1.0, 0.22 + 0.08*Math.sin(state.time*3+i));
+    gl.uniformMatrix4fv(uUnlit.uModel, false, mat4Model(ec.x, ey, ec.z, 0, 0, 0, 1.7));
+    gl.drawArrays(gl.TRIANGLES, 0, meshSphere.count);
+  });
+
+  // 6) Падающий снег (независимо от частоты экрана 60/120 Гц)
+  const fall = dt * 3.3, drift = dt * 1.5;
+  for (let i = 0; i < SNOW_N; i++) {
+    let sx = snowArr[i*3], sy = snowArr[i*3+1], sz = snowArr[i*3+2];
+    sy -= fall; sx += Math.sin(state.time + i) * 0.72 * dt; sz += drift;
+    if (sy < eye[1] - 6) sy = eye[1] + 18 + Math.random()*4;
+    if (sx < eye[0] - 28) sx += 56; if (sx > eye[0] + 28) sx -= 56;
+    if (sz < eye[2] - 28) sz += 56; if (sz > eye[2] + 28) sz -= 56;
+    snowArr[i*3] = sx; snowArr[i*3+1] = sy; snowArr[i*3+2] = sz;
+  }
+  disableAttrs();
+  gl.useProgram(progPts);
+  gl.uniformMatrix4fv(uPts.uProj, false, proj);
+  gl.uniformMatrix4fv(uPts.uView, false, view);
+  gl.uniform3fv(uPts.uCamPos, eye);
+  gl.uniform1f(uPts.uSkyMode, 0.0);
+  gl.uniform1f(uPts.uSize, 2.8);
+  gl.uniform4f(uPts.uColor, 0.80, 0.92, 0.98, 0.52);
+  gl.bindBuffer(gl.ARRAY_BUFFER, snowVBO);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, snowArr);
+  gl.enableVertexAttribArray(aPtsPos);
+  gl.vertexAttribPointer(aPtsPos, 3, gl.FLOAT, false, 0, 0);
+  gl.drawArrays(gl.POINTS, 0, SNOW_N);
+
+  gl.depthMask(true);
+  gl.disable(gl.BLEND);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+// ============================================================
+// 11. ГЛАВНЫЙ ЦИКЛ
+// ============================================================
+let lastT = performance.now();
+function loop(now) {
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  updateSimulation(dt);
+  renderScene(dt);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
